@@ -8248,6 +8248,424 @@ function wireFs6Match(root){
  });
 }
 
+/* ================================================================
+   Member Services Course 1 — "Member Service Success" widgets
+   Ported from academies/member-services/course-1/app.js into the
+   shared engine. Prefix: msc1 / Msc1. No IIFE, no "use strict",
+   matching the file's existing compact top-level style. Idempotency
+   is per widget-instance via a dataset ready-flag, matching the
+   fs5/fs6 convention.
+   ================================================================ */
+function msc1Why(text){
+ if(!text)return'';
+ return String(text).replace(/^(Correct\.|Incorrect\.|Best\.|Not appropriate\.|Not appropriate at all\.|Not this one\.|Not the best fit\.|Not the closest fit\.|Not the best\.|Not first\.|Not the strongest\.|Incomplete\.|Correct\b\.?|Present\.|Not present here\.|Not the primary breakdown\.|Not the breakdown shown\.|Yes\.|Not a problem here\.|Not appropriate\.)\s*/,'');
+}
+/* Generic single-answer grader: works for radio-group items AND select-group
+   items (module 1 needs-sort = radios; module 2 five-needs = <select>). */
+function wireMsc1SingleAnswer(root){
+ root.querySelectorAll('[data-msc1-group]').forEach(group=>{
+  if(group.dataset.msc1Ready==='1')return;
+  group.dataset.msc1Ready='1';
+  const key=group.getAttribute('data-msc1-group');
+  const checkBtn=group.querySelector(`[data-msc1-check="${key}"]`);
+  const resetBtn=group.querySelector(`[data-msc1-reset="${key}"]`);
+  const status=group.querySelector(`[data-msc1-status="${key}"]`);
+  const items=Array.from(group.querySelectorAll('.msc1-item'));
+  function clearFeedback(){
+   items.forEach(item=>{
+    const fb=item.querySelector('.msc1-feedback');
+    if(fb){fb.remove();}
+   });
+  }
+  function selectedFor(item){
+   const radio=item.querySelector('input[type="radio"]:checked');
+   if(radio)return{input:radio,value:radio.value,optEl:radio};
+   const select=item.querySelector('select');
+   if(select&&select.value)return{input:select,value:select.value,optEl:select.options[select.selectedIndex]};
+   return null;
+  }
+  function whyFor(sel){
+   if(!sel)return'';
+   if(sel.optEl&&sel.optEl.tagName==='OPTION')return sel.optEl.getAttribute('data-why')||'';
+   return sel.input.getAttribute('data-why')||'';
+  }
+  if(checkBtn)checkBtn.addEventListener('click',()=>{
+   clearFeedback();
+   let correct=0,answered=0;
+   items.forEach(item=>{
+    const answer=item.getAttribute('data-answer');
+    const sel=selectedFor(item);
+    if(sel)answered+=1;
+    const isCorrect=!!sel&&sel.value===answer;
+    if(isCorrect)correct+=1;
+    const fb=document.createElement('p');
+    fb.className='msc1-feedback '+(!sel?'is-partial':isCorrect?'is-correct':'is-wrong');
+    const mark=!sel?'\u2014 Not answered.':isCorrect?'\u2713 Correct. ':'\u2717 Not quite. ';
+    fb.textContent=mark+(sel?msc1Why(whyFor(sel)):'Choose an option, then check your answer.');
+    item.appendChild(fb);
+   });
+   if(status){
+    if(answered<items.length)status.textContent=`Answered ${answered} of ${items.length}. Answer every item, then check again.`;
+    else status.textContent=`You got ${correct} of ${items.length} correct.`;
+   }
+  });
+  if(resetBtn)resetBtn.addEventListener('click',()=>{
+   items.forEach(item=>{
+    item.querySelectorAll('input[type="radio"]').forEach(r=>{r.checked=false;});
+    const select=item.querySelector('select');
+    if(select)select.value='';
+   });
+   clearFeedback();
+   if(status)status.textContent='';
+   const first=group.querySelector('input[type="radio"],select');
+   if(first)first.focus();
+  });
+ });
+}
+/* Reusable 4-category checkbox grader: ok (correctly checked), missed
+   (should be checked, was not), extra (checked but should not be), left
+   (correctly left unchecked). Shared by listening-barriers and
+   message-problem-identification activities. */
+function wireMsc1MultiCategory(root){
+ root.querySelectorAll('[data-msc1-multi]').forEach(group=>{
+  if(group.dataset.msc1Ready==='1')return;
+  group.dataset.msc1Ready='1';
+  const key=group.getAttribute('data-msc1-multi');
+  const checkBtn=group.querySelector(`[data-msc1-check="${key}"]`);
+  const resetBtn=group.querySelector(`[data-msc1-reset="${key}"]`);
+  const status=group.querySelector(`[data-msc1-status="${key}"]`);
+  const boxes=Array.from(group.querySelectorAll('input[type="checkbox"]'));
+  let resultEl=group.querySelector('.msc1-result');
+  if(checkBtn)checkBtn.addEventListener('click',()=>{
+   if(resultEl){resultEl.remove();resultEl=null;}
+   let ok=0,missed=0,extra=0,left=0;
+   const rows=[];
+   boxes.forEach(box=>{
+    const shouldCheck=box.getAttribute('data-correct')==='true';
+    const isChecked=box.checked;
+    const label=box.closest('label');
+    const text=label?label.textContent.trim():box.value;
+    const why=msc1Why(box.getAttribute('data-why')||'');
+    let cat;
+    if(shouldCheck&&isChecked){cat='ok';ok+=1;}
+    else if(shouldCheck&&!isChecked){cat='missed';missed+=1;}
+    else if(!shouldCheck&&isChecked){cat='extra';extra+=1;}
+    else{cat='left';left+=1;}
+    rows.push({cat,text,why});
+   });
+   const total=boxes.length;
+   const passed=missed===0&&extra===0;
+   resultEl=document.createElement('div');
+   resultEl.className='msc1-result '+(passed?'is-pass':'is-fail');
+   const summary=document.createElement('p');
+   summary.textContent=`Correctly identified: ${ok}. Missed: ${missed}. Selected but not present: ${extra}. Correctly left unselected: ${left} of ${total}.`;
+   resultEl.appendChild(summary);
+   const ul=document.createElement('ul');
+   rows.forEach(r=>{
+    const li=document.createElement('li');
+    li.className='cat-'+r.cat;
+    const tag=r.cat==='ok'?'\u2713 Correctly selected \u2014 ':r.cat==='missed'?'\u2717 Missed \u2014 ':r.cat==='extra'?'\u2717 Selected, but not present \u2014 ':'\u2713 Correctly left unselected \u2014 ';
+    const strong=document.createElement('strong');
+    strong.textContent=tag+r.text+': ';
+    li.appendChild(strong);
+    li.appendChild(document.createTextNode(r.why));
+    ul.appendChild(li);
+   });
+   resultEl.appendChild(ul);
+   group.appendChild(resultEl);
+   if(status)status.textContent=passed?'All correct.':'Review the itemized feedback below.';
+  });
+  if(resetBtn)resetBtn.addEventListener('click',()=>{
+   boxes.forEach(b=>{b.checked=false;});
+   if(resultEl){resultEl.remove();resultEl=null;}
+   if(status)status.textContent='';
+   if(boxes[0])boxes[0].focus();
+  });
+ });
+}
+/* Greeting builder: 3 fieldsets (clear/caring/confident radios), live
+   aria-live preview assembled from data-msc1-part-text, plus check/reset. */
+function wireMsc1GreetingBuilder(root){
+ root.querySelectorAll('[data-msc1-builder]').forEach(builder=>{
+  if(builder.dataset.msc1Ready==='1')return;
+  builder.dataset.msc1Ready='1';
+  const key=builder.getAttribute('data-msc1-builder');
+  const parts=Array.from(builder.querySelectorAll('[data-msc1-part]'));
+  const preview=builder.querySelector('.msc1-preview-text');
+  const checkBtn=builder.querySelector(`[data-msc1-check="${key}"]`);
+  const resetBtn=builder.querySelector(`[data-msc1-reset="${key}"]`);
+  const status=builder.querySelector(`[data-msc1-status="${key}"]`);
+  function updatePreview(){
+   const chosen=parts.map(part=>{
+    const radio=part.querySelector('input[type="radio"]:checked');
+    return radio?radio.getAttribute('data-msc1-part-text'):null;
+   });
+   if(chosen.every(Boolean)&&preview){
+    preview.textContent='\u201c'+chosen.join(' ')+'\u201d';
+   }else if(preview){
+    preview.textContent='Choose an option in each of the three sets above.';
+   }
+  }
+  builder.querySelectorAll('input[type="radio"]').forEach(input=>{
+   input.addEventListener('change',updatePreview);
+  });
+  if(checkBtn)checkBtn.addEventListener('click',()=>{
+   parts.forEach(part=>{
+    const old=part.querySelector('.msc1-feedback');
+    if(old)old.remove();
+    const answer=part.getAttribute('data-answer');
+    const radio=part.querySelector('input[type="radio"]:checked');
+    const fb=document.createElement('p');
+    if(!radio){
+     fb.className='msc1-feedback is-partial';
+     fb.textContent='Choose an option for this set, then check again.';
+    }else{
+     const isCorrect=radio.value===answer;
+     fb.className='msc1-feedback '+(isCorrect?'is-correct':'is-wrong');
+     fb.textContent=(isCorrect?'\u2713 Strong choice. ':'\u2717 Falls short. ')+msc1Why(radio.getAttribute('data-why')||'');
+    }
+    part.appendChild(fb);
+   });
+   if(status){
+    const allAnswered=parts.every(part=>part.querySelector('input[type="radio"]:checked'));
+    status.textContent=allAnswered?'Read the feedback under each set above.':'Choose an option in every set, then check your greeting.';
+   }
+  });
+  if(resetBtn)resetBtn.addEventListener('click',()=>{
+   parts.forEach(part=>{
+    part.querySelectorAll('input[type="radio"]').forEach(r=>{r.checked=false;});
+    const fb=part.querySelector('.msc1-feedback');
+    if(fb)fb.remove();
+   });
+   if(status)status.textContent='';
+   updatePreview();
+   const first=builder.querySelector('input[type="radio"]');
+   if(first)first.focus();
+  });
+  updatePreview();
+ });
+}
+/* Reflection textarea save: bespoke, non-persistent (no localStorage —
+   matches the spirit of "reflection saved" without local-only storage). */
+function wireMsc1Reflections(root){
+ root.querySelectorAll('[data-msc1-reflection]').forEach(wrap=>{
+  if(wrap.dataset.msc1Ready==='1')return;
+  wrap.dataset.msc1Ready='1';
+  const key=wrap.getAttribute('data-msc1-reflection');
+  const textarea=wrap.querySelector('textarea');
+  const status=wrap.querySelector(`[data-msc1-reflection-status="${key}"]`);
+  const saveBtn=wrap.querySelector(`[data-msc1-save-reflection="${key}"]`);
+  if(!textarea||!saveBtn)return;
+  saveBtn.addEventListener('click',()=>{
+   const text=textarea.value.trim();
+   if(!text){
+    if(status)status.textContent='Write something first, then save.';
+    textarea.focus();
+    return;
+   }
+   if(status)status.textContent='Reflection saved for this session.';
+  });
+ });
+}
+/* Verbatim "recover" branching scenario data, captured from the standalone
+   course-1/app.js SCENARIOS.recover array. */
+const MSC1_SCENARIOS={
+ recover:[
+  {
+   heading:'Step 1 \u2014 the first ten seconds',
+   text:'A Member arrives for Luna\u2019s recheck. She has waited 40 minutes past her appointment time, the practitioner she expected is not the one available today, and she says, loudly enough for the lobby to hear: \u201cThis is the second time this has happened. Does anyone here actually plan the day?\u201d',
+   options:[
+    {text:'\u201cI am sorry this happened again, and I understand why you are frustrated \u2014 a 40 minute wait with Luna is a lot to ask of you.\u201d',best:true,why:'Best. You apologize for the experience, empathize with the effect on her and Luna, and you have not blamed anyone or promised anything you cannot deliver. Emotion first.'},
+    {text:'\u201cI\u2019m sorry you feel that way. Let me get you checked in.\u201d',best:false,why:'This apologizes for her reaction rather than for what happened, which is why it lands as a dismissal. Rewrite it: \u201cI am sorry this happened, and I understand why you are frustrated.\u201d'},
+    {text:'\u201cWe are extremely short-staffed today, so the schedule is running long for everyone.\u201d',best:false,why:'Explaining before acknowledging sounds like a defense. The explanation may be true, and it is not what she can hear yet.'},
+    {text:'\u201cLet me see what I can take off today\u2019s bill to make up for it.\u201d',best:false,why:'Billing adjustments are not a service-recovery tool you can reach for on your own. This course sets no pricing or credit authority \u2014 that follows Hannah protocol and your leader.'}
+   ]
+  },
+  {
+   heading:'Step 2 \u2014 find out what she actually needs',
+   text:'Her shoulders drop slightly. She says: \u201cI took a half day for this. And now it is someone who has never seen Luna before.\u201d',
+   options:[
+    {text:'\u201cSo the wait cost you a half day, and the bigger worry is that today\u2019s practitioner does not know Luna\u2019s history. Did I get that right?\u201d',best:true,why:'Best. You paraphrase both the fact and the feeling, and you invite correction rather than assuming. This is where you learn that the real concern is continuity, not the clock.'},
+    {text:'\u201cEvery practitioner here reads the record before the visit, so it will be fine.\u201d',best:false,why:'You may be right, and you have jumped to a conclusion and closed the topic. She has not been asked what she is actually worried about.'},
+    {text:'\u201cI completely understand. Do you want to reschedule for next week instead?\u201d',best:false,why:'This offers a solution before understanding the problem \u2014 and rescheduling may cost her another half day. Ask first.'},
+    {text:'\u201cI hear you. Anything else before I check you in?\u201d',best:false,why:'\u201cAnything else?\u201d invites \u201cno.\u201d Nothing was played back, so she still does not know what you heard or what will be done with it.'}
+   ]
+  },
+  {
+   heading:'Step 3 \u2014 close the loop',
+   text:'She nods: \u201cExactly. I just do not want to explain everything from scratch again.\u201d Luna is now due to go back. What do you do before they go?',
+   options:[
+    {text:'\u201cHere is what I will do: I will note in Luna\u2019s record that continuity matters to you, and I will tell the practitioner myself that Luna\u2019s history and last visit need to be reviewed before she comes in. Then I will check back with you before you leave. What questions do you have for me?\u201d',best:true,why:'Best. You assure with a specific action you can actually own, name yourself as the owner, and finish with an open comprehension check instead of \u201cany questions?\u201d'},
+    {text:'\u201cI will make sure you always get the same practitioner from now on.\u201d',best:false,why:'A promise you cannot guarantee. Scheduling and staffing are not yours to commit to, and a broken promise costs more than the original wait.'},
+    {text:'\u201cBased on what you have told me about Luna, I would not worry \u2014 this is probably nothing serious.\u201d',best:false,why:'This is a medical opinion. Interpreting Luna\u2019s condition is the medical team\u2019s decision under the current Hannah protocol for your role.'},
+    {text:'\u201cYou are all set \u2014 go ahead and take a seat, and someone will call you.\u201d',best:false,why:'No owner, no acknowledgement of what she just told you, no check for understanding. The interaction ends where it started.'}
+   ]
+  }
+ ]
+};
+function wireMsc1Branching(root){
+ root.querySelectorAll('[data-msc1-branch]').forEach(wrap=>{
+  if(wrap.dataset.msc1Ready==='1')return;
+  wrap.dataset.msc1Ready='1';
+  const key=wrap.getAttribute('data-msc1-branch');
+  const steps=MSC1_SCENARIOS[key];
+  if(!steps)return;
+  const sceneEl=wrap.querySelector('[data-msc1-branch-scene]');
+  const optionsEl=wrap.querySelector('[data-msc1-branch-options]');
+  const feedbackEl=wrap.querySelector('[data-msc1-branch-feedback]');
+  const progressEl=wrap.querySelector('[data-msc1-branch-progress]');
+  const nextBtn=wrap.querySelector('[data-msc1-branch-next]');
+  const resetBtn=wrap.querySelector('[data-msc1-branch-reset]');
+  if(!sceneEl||!optionsEl)return;
+  let index=0,bestCount=0;
+  function render(){
+   const step=steps[index];
+   sceneEl.textContent='';
+   const h=document.createElement('h4');
+   h.textContent=step.heading;
+   const p=document.createElement('p');
+   p.textContent=step.text;
+   sceneEl.appendChild(h);
+   sceneEl.appendChild(p);
+   if(progressEl)progressEl.textContent=`Step ${index+1} of ${steps.length}`;
+   if(feedbackEl){feedbackEl.textContent='';feedbackEl.className='msc1-branch-feedback';}
+   if(nextBtn)nextBtn.hidden=true;
+   optionsEl.textContent='';
+   step.options.forEach(opt=>{
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.className='msc1-branch-option';
+    btn.setAttribute('aria-pressed','false');
+    btn.textContent=opt.text;
+    btn.addEventListener('click',()=>{
+     optionsEl.querySelectorAll('.msc1-branch-option').forEach(b=>{b.disabled=true;b.setAttribute('aria-pressed','false');});
+     btn.setAttribute('aria-pressed','true');
+     if(opt.best)bestCount+=1;
+     if(feedbackEl){
+      feedbackEl.className='msc1-branch-feedback msc1-feedback '+(opt.best?'is-correct':'is-wrong');
+      feedbackEl.textContent=(opt.best?'\u2713 Strong choice \u2014 ':'\u2717 Consider a different approach \u2014 ')+msc1Why(opt.why);
+     }
+     if(nextBtn){
+      nextBtn.hidden=false;
+      nextBtn.textContent=index<steps.length-1?`Continue to step ${index+2}`:'See scenario summary';
+      nextBtn.focus();
+     }
+    });
+    optionsEl.appendChild(btn);
+   });
+  }
+  function summary(){
+   sceneEl.textContent='';
+   const h=document.createElement('h4');
+   h.textContent='Scenario summary';
+   const p=document.createElement('p');
+   p.textContent=`You chose the strongest response at ${bestCount} of ${steps.length} steps. The pattern that works: acknowledge the experience, paraphrase what you heard, then assure with a next step you can personally own \u2014 and route anything involving billing, staffing commitments, or medical meaning to Hannah protocol and your leader.`;
+   sceneEl.appendChild(h);
+   sceneEl.appendChild(p);
+   optionsEl.textContent='';
+   if(feedbackEl){feedbackEl.textContent='';feedbackEl.className='msc1-branch-feedback';}
+   if(progressEl)progressEl.textContent='Scenario complete';
+   if(nextBtn)nextBtn.hidden=true;
+  }
+  if(nextBtn)nextBtn.addEventListener('click',()=>{
+   if(index<steps.length-1){index+=1;render();}
+   else summary();
+  });
+  if(resetBtn)resetBtn.addEventListener('click',()=>{
+   index=0;bestCount=0;render();
+   const first=optionsEl.querySelector('button');
+   if(first)first.focus();
+  });
+  render();
+ });
+}
+/* Printable job aid trigger. */
+function wireMsc1PrintJobAid(root){
+ const btn=root.querySelector('[data-msc1-print]');
+ if(!btn||btn.dataset.msc1Ready==='1')return;
+ btn.dataset.msc1Ready='1';
+ btn.addEventListener('click',()=>{window.print();});
+}
+/* Option-level-explanations for the final assessment, cloned from
+   wireAipOptionExplanations. Reuses the existing generic .aip-optexp* CSS
+   and the shared #l2QuizContainer/#l2fb-{qi} quiz machinery \u2014 no new CSS
+   needed. Marker: [data-msc1-optexp]. */
+function wireMsc1OptionExplanations(root){
+ const marker=root.querySelector('[data-msc1-optexp]');
+ if(!marker||marker.dataset.msc1OptexpReady==='1')return;
+ marker.dataset.msc1OptexpReady='1';
+ let map=[];
+ try{map=JSON.parse(marker.dataset.msc1Optexp||'[]')}catch(e){map=[]}
+ const container=root.querySelector('#l2QuizContainer');
+ if(!container||!map.length)return;
+ const build=()=>{
+  Object.keys(quizAnswers).forEach(key=>{
+   const qi=+key;
+   const entry=map[qi];
+   if(!entry)return;
+   const host=document.querySelector('#l2fb-'+qi);
+   if(!host||!host.innerHTML.trim()||host.querySelector('[data-aip-optexp-panel]'))return;
+   const answer=quizAnswers[key];
+   const chosen=typeof answer?.oi==='number'?answer.oi:null;
+   const panel=document.createElement('div');
+   panel.className='aip-optexp';
+   panel.setAttribute('data-aip-optexp-panel','');
+   if(chosen!==null&&entry.options[chosen]){
+    const mine=document.createElement('p');
+    mine.className='aip-optexp-mine';
+    const lead=document.createElement('strong');
+    const isRight=chosen===entry.correct;
+    lead.textContent=(isRight?'\u2713 Your answer was correct \u2014 ':'\u2715 Your answer was not correct \u2014 ')+entry.options[chosen].label+': ';
+    mine.appendChild(lead);
+    mine.appendChild(document.createTextNode(entry.options[chosen].why));
+    panel.appendChild(mine);
+    if(!isRight){
+     const right=document.createElement('p');
+     right.className='aip-optexp-right';
+     const rl=document.createElement('strong');
+     rl.textContent='\u2713 The correct answer is '+entry.options[entry.correct].label+': ';
+     right.appendChild(rl);
+     right.appendChild(document.createTextNode(entry.options[entry.correct].why));
+     panel.appendChild(right);
+    }
+   }
+   const head=document.createElement('p');
+   head.className='aip-optexp-head';
+   head.textContent='Why the other options are not appropriate';
+   panel.appendChild(head);
+   const ul=document.createElement('ul');
+   entry.options.forEach((opt,idx)=>{
+    if(idx===chosen)return;
+    const li=document.createElement('li');
+    const tag=document.createElement('strong');
+    tag.textContent=(idx===entry.correct?'\u2713 ':'\u2715 ')+opt.label+': ';
+    li.appendChild(tag);
+    li.appendChild(document.createTextNode(opt.why));
+    if(idx===entry.correct)li.className='is-correct';
+    ul.appendChild(li);
+   });
+   panel.appendChild(ul);
+   host.appendChild(panel);
+  });
+ };
+ const observer=new MutationObserver(()=>build());
+ observer.observe(container,{childList:true,subtree:true});
+ build();
+}
+/* Top-level dispatcher, matching the wireAsepsisWidgets/wireCtcOptionExplanations
+   convention: called once from the outer renderModuleModal block, and calls all
+   msc1 sub-wire-functions internally, ending with option-explanations. */
+function wireMsc1Widgets(root){
+ if(!root)return;
+ wireMsc1SingleAnswer(root);
+ wireMsc1MultiCategory(root);
+ wireMsc1GreetingBuilder(root);
+ wireMsc1Reflections(root);
+ wireMsc1Branching(root);
+ wireMsc1PrintJobAid(root);
+ wireMsc1OptionExplanations(root);
+}
+
 const moduleModalState={saving:false,message:'',isError:false,reviewSaveStatus:'idle',reflectionSavedText:'',reflectionSaved:false};
 function resetModuleModalState(){
  moduleModalState.saving=false;
@@ -8471,6 +8889,7 @@ function renderModuleModal(opts={}){
  wireLaboratoryProceduresWidgets(document.querySelector('#modalContent'));
  wireFoundationsSafetyWidgets(document.querySelector('#modalContent'));
  wireFoundationsWorkflowWidgets(document.querySelector('#modalContent'));
+ wireMsc1Widgets(document.querySelector('#modalContent'));
  if(hasQuiz&&answeredCount===total)void renderQuizResult();
  if(opts.focusHeading)focusModuleModalHeading();
 }
