@@ -20,7 +20,7 @@ function generateCertificateNumber(): string {
   return `HLS-${new Date().getFullYear()}-${rand[0].toString(36).toUpperCase()}${rand[1].toString(36).toUpperCase()}`;
 }
 
-Deno.serve(async (req: Request) => {
+async function handleRequest(req: Request): Promise<Response> {
   if (req.method !== "POST") {
     return new Response(JSON.stringify({ error: "Method not allowed" }), { status: 405 });
   }
@@ -132,4 +132,19 @@ Deno.serve(async (req: Request) => {
   }
 
   return new Response(JSON.stringify(certificate), { headers: { "Content-Type": "application/json" } });
+}
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: CORS_HEADERS });
+  }
+  const res = await handleRequest(req);
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(CORS_HEADERS)) headers.set(k, v);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 });

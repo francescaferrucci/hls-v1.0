@@ -1,13 +1,15 @@
 // record-completion
 //
-// Trusted write boundary for checklist items, case exercises, and self-attestation --
-// the three lesson_progress.detail fields (`checklist`, `casesCompleted`, `attested`) that
-// docs/DATABASE_FOUNDATION.md flagged as "entirely client-reported" after the quiz-scoring
+// Trusted write boundary for checklist items, case exercises, self-attestation, and (as of
+// this revision) self-reported completion of non-scored modules -- the lesson_progress.detail
+// fields (`checklist`, `casesCompleted`, `attested`, `moduleProgress` for manual/review modules)
+// that docs/DATABASE_FOUNDATION.md flagged as "entirely client-reported" after the quiz-scoring
 // redesign. The client sends only { lesson_id, kind, item_key, checked?, decisions? } -- it
-// never gets to assert the resulting checklist/casesCompleted/attested value directly. This
-// function validates the claim against the lesson's live content, writes an immutable row to
-// completion_events (service-role-write-only, see 20260906030000), and is the only place that
-// derives the aggregate value written into lesson_progress.detail for these three fields.
+// never gets to assert the resulting checklist/casesCompleted/attested/moduleProgress value, or
+// the lesson's overall status/completed_at, directly. This function validates the claim against
+// the lesson's live content, writes an immutable row to completion_events (service-role-write-
+// only, see 20260906030000), and is the only place that derives the aggregate values written
+// into lesson_progress.detail for these fields, plus the lesson's overall status/completed_at.
 //
 // Per-kind rules:
 //  - checklist_item: item_key must be a valid index into lesson.content.checklistItems.
@@ -22,11 +24,20 @@
 //    moduleProgress complete, the scored-module average >= 85, and every *critical* checklist
 //    item confirmed via this same ledger. Unchecking (retracting an attestation) is always
 //    allowed with no prerequisite check.
+//  - module_complete: item_key must match a real module id in lesson.content.modules, AND that
+//    module must NOT be a scored module (moduleUsesScoring) -- scored modules can only be marked
+//    complete via submit-assessment-attempt, which is the only function with access to the
+//    quiz_responses answer-key ledger. This kind is otherwise self-reported by design, same as
+//    checklist_item -- there is no "correct" state for "did you review this content" to verify,
+//    just an existence + not-scored check so the client can't claim a scored module this way.
+//    Has no "uncomplete" action today, mirroring `case`.
 //
-// Scope note: this does not touch lesson_progress.status/completed_at (still client-computed
-// from these now-trusted fields, same boundary the quiz redesign drew), and does not change the
-// lesson_progress RLS policy that still permits direct table writes by the row owner -- that
-// remains the same separately-flagged, not-yet-closed gap noted in the quiz ledger migration.
+// Status closure: every call recomputes lesson_progress.status/completed_at server-side from the
+// merged, now-fully-trusted moduleProgress/casesCompleted/checklist in `detail` (mirrors
+// assets/app.js's allRequirementsMet() exactly), instead of leaving that to a client-computed
+// value. Combined with the migration that drops progress_insert_own/progress_update_own (see
+// 20260906040000), the client has no remaining direct write path to lesson_progress at all --
+// this closes the gap this file's previous revision flagged as "not yet closed."
 //
 // Deploy: verify_jwt = true. Requires SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY (both provided
 // automatically in the Edge Function runtime).
@@ -34,7 +45,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "jsr:@supabase/supabase-js@2";
 
-type Kind = "checklist_item" | "case" | "attestation";
+type Kind = "checklist_item" | "case" | "attestation" | "module_complete";
 
 interface RecordPayload {
   lesson_id: string;
@@ -85,7 +96,7 @@ function jsonResponse(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });
 }
 
-Deno.serve(async (req: Request) => {
+async function handleRequest(req: Request): Promise<Response> {
   if (req.method !== "POST") {
     return jsonResponse({ error: "Method not allowed" }, 405);
   }
@@ -117,7 +128,7 @@ Deno.serve(async (req: Request) => {
   if (!lesson_id || !kind || item_key === undefined || item_key === null) {
     return jsonResponse({ error: "lesson_id, kind, and item_key are required" }, 400);
   }
-  if (!["checklist_item", "case", "attestation"].includes(kind)) {
+  if (!["checklist_item", "case", "attestation", "module_complete"].includes(kind)) {
     return jsonResponse({ error: "Invalid kind" }, 400);
   }
   const itemKeyStr = String(item_key);
@@ -144,7 +155,7 @@ Deno.serve(async (req: Request) => {
 
   const { data: currentProgress } = await admin
     .from("lesson_progress")
-    .select("detail")
+    .select("detail, completed_at")
     .eq("user_id", userId)
     .eq("lesson_id", lesson_id)
     .maybeSingle();
@@ -181,6 +192,18 @@ Deno.serve(async (req: Request) => {
     }
     eventChecked = true; // a case completion has no "uncomplete" action today
     eventPayload = { decisions: submitted };
+  } else if (kind === "module_complete") {
+    const matchedModule = modules.find((mod) => String(mod.id) === itemKeyStr);
+    if (!matchedModule) {
+      return jsonResponse({ error: "Unknown module for this lesson" }, 404);
+    }
+    if (moduleUsesScoring(matchedModule)) {
+      return jsonResponse(
+        { error: "This module is scored -- complete it via the quiz flow instead" },
+        400,
+      );
+    }
+    eventChecked = true; // no "uncomplete" action today, mirrors `case`
   } else if (kind === "attestation") {
     if (itemKeyStr !== "attestation") {
       return jsonResponse({ error: "Invalid item_key for attestation" }, 400);
@@ -282,13 +305,32 @@ Deno.serve(async (req: Request) => {
     nextDetail.casesCompleted = casesCompleted;
   } else if (kind === "attestation") {
     nextDetail.attested = eventChecked;
+  } else if (kind === "module_complete") {
+    const currentModuleProgress = (currentDetail.moduleProgress ?? {}) as Record<string, boolean>;
+    nextDetail.moduleProgress = { ...currentModuleProgress, [itemKeyStr]: true };
   }
+
+  // Status closure: recompute the lesson's overall status/completed_at from the merged, fully
+  // trusted detail -- mirrors assets/app.js's allRequirementsMet() exactly. This is the piece
+  // that used to be left to the client's own upsert; doing it here (and in
+  // submit-assessment-attempt) means the client never gets to assert status/completed_at itself.
+  const finalModuleProgress = (nextDetail.moduleProgress ?? {}) as Record<string, boolean>;
+  const finalCasesCompleted = (nextDetail.casesCompleted ?? []) as (string | number)[];
+  const finalChecklist = (nextDetail.checklist ?? {}) as Record<string, boolean>;
+  const modulesComplete = modules.every((m) => !!finalModuleProgress[String(m.id)]);
+  const casesComplete = cases.every((c) => finalCasesCompleted.some((id) => String(id) === String(c.id)));
+  const checklistComplete = checklistItems.every((_, i) => !!finalChecklist[String(i)]);
+  const isDone = modulesComplete && casesComplete && checklistComplete;
+  const nextStatus = isDone ? "completed" : "in_progress";
+  const nextCompletedAt = isDone ? (currentProgress?.completed_at ?? nowIso) : null;
 
   const { error: progressErr } = await admin.from("lesson_progress").upsert(
     {
       user_id: userId,
       lesson_id,
       detail: nextDetail,
+      status: nextStatus,
+      completed_at: nextCompletedAt,
       updated_at: nowIso,
     },
     { onConflict: "user_id,lesson_id" },
@@ -302,5 +344,23 @@ Deno.serve(async (req: Request) => {
     checklist: nextDetail.checklist ?? null,
     casesCompleted: nextDetail.casesCompleted ?? null,
     attested: typeof nextDetail.attested === "boolean" ? nextDetail.attested : null,
+    moduleProgress: nextDetail.moduleProgress ?? null,
+    status: nextStatus,
+    completed_at: nextCompletedAt,
   });
+}
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: CORS_HEADERS });
+  }
+  const res = await handleRequest(req);
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(CORS_HEADERS)) headers.set(k, v);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 });

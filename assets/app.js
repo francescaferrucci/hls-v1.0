@@ -2735,39 +2735,32 @@ async function saveProgress(lesson,st,opts={}){
  if(isLocalOnlyLesson(lesson))return saveLocalLessonProgress(lesson,st);
  if(isBundledFallbackLesson(lesson)){toast('Progress sync is unavailable while live lesson data is offline');return false}
  const uid=hlsAuth.user?.id; if(!uid)return false;
+ /* lesson_progress has no client-writable INSERT/UPDATE policy (see
+    20260906040000_close_lesson_progress_direct_write_path.sql) -- every real write happens via
+    the record-completion / submit-assessment-attempt edge functions, called directly at the
+    point of action (see recordCompletionRemotely, finalizeModuleAttemptRemotely,
+    completeManualModule, saveTriageReviewModule). This function is now read-only: it re-fetches
+    the server's current row and hydrates local state from it, mirroring loadRemoteState(), so
+    every caller that used to rely on saveProgress() to persist a change still sees consistent
+    UI afterward. */
  try{
-  const hasScoredModules=lessonScoredModules(lesson).length>0;
-  const done=allRequirementsMet(lesson,st);
-  const detail={
-   moduleProgress:st.moduleProgress,
-   moduleScores:st.moduleScores,
-   casesCompleted:st.casesCompleted,
-   checklist:st.checklist,
-   attested:!!st.attested
-  };
-  const row={
-   user_id:uid,lesson_id:lesson.id,
-   status:done?'completed':'in_progress',
-   completed_at:st.progressRow?.completed_at||(done?new Date().toISOString():null),
-   detail
-  };
-  /* quiz_score and quiz_attempts are the trusted-scoring boundary: for lessons with scored
-     modules, the submit-assessment-attempt edge function (finalize-module-attempt) owns those
-     two columns exclusively, computed from its own server-side quiz_responses ledger. This
-     upsert deliberately omits them here so Postgrest's onConflict UPDATE leaves the existing
-     server-written values untouched instead of overwriting them with a client-side tally.
-     Lessons with zero scored modules never populate either column either way. */
-  if(!hasScoredModules){
-   row.quiz_score=null;
-   row.quiz_attempts=st.progressRow?.quiz_attempts||0;
+  const {data:prog,error}=await sb.from('lesson_progress').select('*').eq('user_id',uid).eq('lesson_id',lesson.id).maybeSingle();
+  if(error){toast('Progress could not be refreshed');return false}
+  if(prog){
+   st.progressRow=prog;
+   const detail=prog.detail&&typeof prog.detail==='object'?prog.detail:null;
+   if(detail&&(detail.moduleProgress||detail.moduleScores||detail.casesCompleted||detail.checklist)){
+    Object.assign(st.moduleProgress,detail.moduleProgress||{});
+    Object.assign(st.moduleScores,detail.moduleScores||{});
+    (detail.casesCompleted||[]).forEach(id=>{if(!st.casesCompleted.includes(id))st.casesCompleted.push(id)});
+    Object.assign(st.checklist,detail.checklist||{});
+    if(detail.attested)st.attested=true;
+   }
   }
-  const {data,error}=await sb.from('lesson_progress').upsert(row,{onConflict:'user_id,lesson_id'}).select().single();
-  if(error){toast('Progress could not be saved');return false}
-  st.progressRow=data;
   refreshLevel2ProgressViews(lesson);
   return true;
  }catch(error){
-  toast('Progress could not be saved');
+  toast('Progress could not be refreshed');
   return false;
  }
 }
@@ -7467,9 +7460,26 @@ async function saveTriageReviewModule(){
  moduleModalState.saving=true;
  moduleModalState.reviewSaveStatus='saving';
  setModuleModalMessage(isLastLessonModule(lesson,m)?'Saving lesson completion…':'Saving review completion…');
- st.moduleProgress[m.id]=true;
- renderTriageReviewResult(m,lesson);
- const saved=await saveProgress(lesson,st);
+ const isRemote=!(isBundledFallbackLesson(lesson)||isLocalOnlyLesson(lesson));
+ let saved;
+ if(isRemote){
+  /* Same governed module_complete self-report path as completeManualModule() -- ungraded
+     review/triage modules have no answer key to verify, so this is an existence + not-scored
+     check on the server, not a client-asserted moduleProgress write. Render before we know the
+     outcome (matches the "saving…" message just set), then again once settled. */
+  renderTriageReviewResult(m,lesson);
+  try{
+   const result=await recordCompletionRemotely(lesson.id,'module_complete',m.id,{});
+   Object.assign(st.moduleProgress,result.moduleProgress||{[m.id]:true});
+   saved=await saveProgress(lesson,st);
+  }catch(error){
+   saved=false;
+  }
+ }else{
+  st.moduleProgress[m.id]=true;
+  renderTriageReviewResult(m,lesson);
+  saved=await saveProgress(lesson,st);
+ }
  if(!saved){
   restoreModuleState(st,m.id,snap);
   moduleModalState.saving=false;
@@ -7639,8 +7649,25 @@ async function completeManualModule(){
   setModuleModalMessage(isLastLessonModule(lesson,m)?'Saving lesson completion…':'Saving module completion…');
   renderModuleModal();
  }
- st.moduleProgress[m.id]=true;
- const saved=needsSave?await saveProgress(lesson,st):true;
+ const isRemote=!(isBundledFallbackLesson(lesson)||isLocalOnlyLesson(lesson));
+ let saved=true;
+ if(needsSave){
+  if(isRemote){
+   /* module_complete is the governed, self-report kind (see record-completion) -- the server
+      validates the module isn't scored, merges it into moduleProgress, and recomputes
+      status/completed_at. The client never asserts moduleProgress[m.id] directly. */
+   try{
+    const result=await recordCompletionRemotely(lesson.id,'module_complete',m.id,{});
+    Object.assign(st.moduleProgress,result.moduleProgress||{[m.id]:true});
+    saved=await saveProgress(lesson,st);
+   }catch(error){
+    saved=false;
+   }
+  }else{
+   st.moduleProgress[m.id]=true;
+   saved=await saveProgress(lesson,st);
+  }
+ }
  if(!saved){
   restoreModuleState(st,m.id,snap);
   if(usesTriageFlow){

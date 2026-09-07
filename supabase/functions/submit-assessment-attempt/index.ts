@@ -8,11 +8,14 @@
 // module's score/progress inside lesson_progress.detail plus the lesson-level quiz_score/
 // quiz_attempts rollup. It never trusts a score, answer, or correctness flag sent by the client.
 //
-// Scope: only the quiz-scoring portion of a lesson's completion. Case exercises, checklist
-// items, and self-attestation have no secret answer key to protect and continue to be
-// self-reported by the client via saveProgress() in assets/app.js, which is expected to omit
-// quiz_score/quiz_attempts from its own upsert for lessons with scored modules so it never
-// clobbers what this function writes.
+// Scope: the quiz-scoring portion of a lesson's completion, plus (as of this revision) the
+// lesson's overall status/completed_at closure. Case exercises, checklist items, and
+// self-attestation have no secret answer key to protect and are self-reported via the
+// record-completion function instead. This function reads the lesson's cases/checklistItems
+// (alongside modules) purely to recompute status/completed_at from the merged, fully trusted
+// detail -- mirroring assets/app.js's allRequirementsMet() exactly -- so status/completed_at is
+// never left to a client-computed value. The client (assets/app.js saveProgress()) no longer
+// writes lesson_progress directly at all; it only re-reads the row to refresh local UI state.
 //
 // Deploy: verify_jwt = true (learner must be authenticated). Requires SUPABASE_URL and
 // SUPABASE_SERVICE_ROLE_KEY, both provided automatically in the Edge Function runtime.
@@ -52,7 +55,7 @@ function moduleUsesScoring(m: LessonModule): boolean {
   return m.mode !== "manual" && m.mode !== "review" && quiz.length > 0 && quiz.every(hasAnswerKey);
 }
 
-Deno.serve(async (req: Request) => {
+async function handleRequest(req: Request): Promise<Response> {
   if (req.method !== "POST") {
     return new Response(JSON.stringify({ error: "Method not allowed" }), { status: 405 });
   }
@@ -98,6 +101,8 @@ Deno.serve(async (req: Request) => {
   }
 
   const modules: LessonModule[] = Array.isArray(lesson.content?.modules) ? lesson.content.modules : [];
+  const cases: { id: number | string }[] = Array.isArray(lesson.content?.cases) ? lesson.content.cases : [];
+  const checklistItems: unknown[] = Array.isArray(lesson.content?.checklistItems) ? lesson.content.checklistItems : [];
   const module = modules.find((m) => String(m?.id) === moduleIdStr);
   if (!module) {
     return new Response(JSON.stringify({ error: "Module not found" }), { status: 404 });
@@ -176,12 +181,12 @@ Deno.serve(async (req: Request) => {
   }
 
   // Merge into lesson_progress: only touch this module's score/progress inside `detail`, plus
-  // the lesson-level quiz_score/quiz_attempts rollup. Never touch status/completed_at here --
-  // those depend on non-quiz completion (cases, checklist, attestation) that this function has
-  // no visibility into and no business deciding.
+  // the lesson-level quiz_score/quiz_attempts rollup -- and (below) the overall status/
+  // completed_at, now that cases/checklistItems are read here too so that closure can be
+  // computed from the full, merged, trusted detail rather than left to the client.
   const { data: currentProgress } = await admin
     .from("lesson_progress")
-    .select("detail, quiz_attempts")
+    .select("detail, quiz_attempts, completed_at")
     .eq("user_id", userId)
     .eq("lesson_id", payload.lesson_id)
     .maybeSingle();
@@ -202,6 +207,19 @@ Deno.serve(async (req: Request) => {
     ? Math.round(knownScores.reduce((a, b) => a + b, 0) / knownScores.length)
     : null;
 
+  // Status closure: recompute overall status/completed_at from the merged, fully trusted detail
+  // (nextModuleProgress above, plus the currently-trusted casesCompleted/checklist), mirroring
+  // assets/app.js's allRequirementsMet() exactly.
+  const currentCasesCompleted = (currentDetail.casesCompleted ?? []) as (string | number)[];
+  const currentChecklist = (currentDetail.checklist ?? {}) as Record<string, boolean>;
+  const modulesComplete = modules.every((m) => !!nextModuleProgress[String(m.id)]);
+  const casesComplete = cases.every((c) => currentCasesCompleted.some((id) => String(id) === String(c.id)));
+  const checklistComplete = checklistItems.every((_, i) => !!currentChecklist[String(i)]);
+  const isDone = modulesComplete && casesComplete && checklistComplete;
+  const nextStatus = isDone ? "completed" : "in_progress";
+  const nowIso = new Date().toISOString();
+  const nextCompletedAt = isDone ? (currentProgress?.completed_at ?? nowIso) : null;
+
   const { error: progressErr } = await admin.from("lesson_progress").upsert(
     {
       user_id: userId,
@@ -209,7 +227,9 @@ Deno.serve(async (req: Request) => {
       quiz_score: aggregateQuizScore,
       quiz_attempts: (currentProgress?.quiz_attempts ?? 0) + 1,
       detail: nextDetail,
-      updated_at: new Date().toISOString(),
+      status: nextStatus,
+      completed_at: nextCompletedAt,
+      updated_at: nowIso,
     },
     { onConflict: "user_id,lesson_id" },
   );
@@ -220,7 +240,31 @@ Deno.serve(async (req: Request) => {
   }
 
   return new Response(
-    JSON.stringify({ score, threshold, passed, attempt_number: attemptNumber, correct_count: correctCount, total_questions: totalQuestions }),
+    JSON.stringify({
+      score,
+      threshold,
+      passed,
+      attempt_number: attemptNumber,
+      correct_count: correctCount,
+      total_questions: totalQuestions,
+      status: nextStatus,
+      completed_at: nextCompletedAt,
+    }),
     { headers: { "Content-Type": "application/json" } },
   );
+}
+
+const CORS_HEADERS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+};
+
+Deno.serve(async (req: Request) => {
+  if (req.method === "OPTIONS") {
+    return new Response("ok", { headers: CORS_HEADERS });
+  }
+  const res = await handleRequest(req);
+  const headers = new Headers(res.headers);
+  for (const [k, v] of Object.entries(CORS_HEADERS)) headers.set(k, v);
+  return new Response(res.body, { status: res.status, statusText: res.statusText, headers });
 });
