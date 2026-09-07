@@ -2529,6 +2529,16 @@ function lessonPercent(lesson,st){
  if(c.modules&&c.modules.length)parts.push((Object.values(st.moduleProgress).filter(Boolean).length/c.modules.length)*100);
  if(c.checklistItems&&c.checklistItems.length)parts.push((Object.values(st.checklist).filter(Boolean).length/c.checklistItems.length)*100);
  if(c.cases&&c.cases.length)parts.push((st.casesCompleted.length/c.cases.length)*100);
+ if(isBookLesson(c)){
+  if(bookHasOathPage(c)){
+   let bookPct=0;
+   if(st.moduleProgress['book'])bookPct+=50;
+   if(st.attested)bookPct+=50;
+   parts.push(bookPct);
+  }else{
+   parts.push(st.moduleProgress['book']?100:0);
+  }
+ }
  if(!parts.length)return 0;
  return Math.round(parts.reduce((a,b)=>a+b,0)/parts.length);
 }
@@ -2845,11 +2855,35 @@ function paintLessonHeader(lesson){
    rather than set once — otherwise one lesson's hidden tabs leak into the next. */
 function lessonTabVisible(c,tab){
  if(tab==='cases')return c.cases.length>0;
+ /* Book-type lessons (flip-book reader ported from the old standalone Foundations Course
+    1/2 pages) replace the generic module grid with a paginated reader -- show the Book tab
+    and hide Curriculum instead, rather than trying to force pages into module cards. */
+ if(tab==='book')return isBookLesson(c);
+ if(tab==='curriculum')return !isBookLesson(c);
  if(tab==='skillslab')return c.stations.length>0||c.checklistItems.length>0||hasText(c.skillsLab);
  if(tab==='certification')return c.certRows.length>0||hasText(c.certification);
  return true;
 }
 function hasText(o){return !!o&&Object.values(o).some(v=>typeof v==='string'&&v.trim())}
+function isBookLesson(c){return !!(c&&c.book&&Array.isArray(c.book.pages)&&c.book.pages.length>0)}
+function bookHasOathPage(c){return isBookLesson(c)&&c.book.pages.some(p=>p&&p.kind==='oath')}
+/* Book reader UI prefs (current page, bookmark, font scale) are a per-device reading
+   convenience, not a compliance record -- kept in localStorage only, same as the legacy
+   standalone book pages did. Real completion (finished reading / signed oath) is written
+   through the governed record-completion edge function further down, same as every other
+   module type, and IS synced to the server. */
+const bookPrefsCache={};
+function bookPrefsKey(slug){return `hls.book.${slug}`}
+function loadBookPrefs(slug){
+ if(bookPrefsCache[slug])return bookPrefsCache[slug];
+ let saved={};
+ try{saved=JSON.parse(localStorage.getItem(bookPrefsKey(slug))||'{}')||{}}catch(e){saved={}}
+ bookPrefsCache[slug]=Object.assign({page:0,fontScale:1,bookmark:null},saved);
+ return bookPrefsCache[slug];
+}
+function saveBookPrefs(slug){
+ try{localStorage.setItem(bookPrefsKey(slug),JSON.stringify(bookPrefsCache[slug]||{}))}catch(e){/* ignore storage errors */}
+}
 
 function paintLesson(){
  const lesson=activeLesson(),st=activeState();
@@ -2882,12 +2916,17 @@ function paintLesson(){
     <span class="eyebrow">Your progress</span>
     <h2>${pct}% complete</h2>
     <div class="progress"><span style="width:${pct}%"></span></div>
-    <div class="list-item"><span>Modules complete</span><strong>${Object.values(st.moduleProgress).filter(Boolean).length} of ${c.modules.length}</strong></div>
+    ${isBookLesson(c)
+      ?`<div class="list-item"><span>Book</span><strong>${st.moduleProgress['book']?'Read':`Page ${(loadBookPrefs(lesson.slug).page||0)+1} of ${c.book.pages.length}`}</strong></div>${bookHasOathPage(c)?`<div class="list-item"><span>Oath</span><strong>${st.attested?'Signed':'Not signed'}</strong></div>`:''}`
+      :`<div class="list-item"><span>Modules complete</span><strong>${Object.values(st.moduleProgress).filter(Boolean).length} of ${c.modules.length}</strong></div>`}
     ${c.cases.length?`<div class="list-item"><span>Case studies complete</span><strong>${st.casesCompleted.length} of ${c.cases.length}</strong></div>`:''}
     ${c.checklistItems.length?`<div class="list-item"><span>Skills checklist</span><strong>${Object.values(st.checklist).filter(Boolean).length} of ${c.checklistItems.length}</strong></div>`:''}
-    <div class="card-footer"><button class="primary l2-jump" data-tab="curriculum">Continue curriculum</button></div>
+    <div class="card-footer"><button class="primary l2-jump" data-tab="${isBookLesson(c)?'book':'curriculum'}">${isBookLesson(c)?'Continue reading':'Continue curriculum'}</button></div>
    </section>
   </div>`;
+ }
+ if(st.tab==='book'){
+  host.innerHTML=renderBookReader(lesson,c,st);
  }
  if(st.tab==='curriculum'){
   host.innerHTML=`<div class="l2-module-grid">${c.modules.map(m=>{
@@ -2943,8 +2982,113 @@ function paintLesson(){
  wireLessonPlayer();
 }
 
+/* ---- Book module type (paginated reader, ported from the legacy standalone Foundations
+   Course 1/2 flip-book pages) ----
+   content.book = { pages: [ { id, kind: 'text'|'video'|'oath', chapter?, heading?, html,
+     videoUrl?, videoPoster?, attestationLabel? } ] }
+   Reading position/bookmark/font size are local-only (see loadBookPrefs above). Finishing the
+   book and signing an oath page are real completion events written through the same governed
+   record-completion edge function every other module type already uses -- 'module_complete'
+   with item_key 'book' for finishing, 'attestation' for the oath (self-attestation only, per
+   the earlier decision -- never routed through sign_offs/manager review). */
+function renderBookReader(lesson,c,st){
+ const pages=c.book.pages;
+ const prefs=loadBookPrefs(lesson.slug);
+ const idx=Math.min(Math.max(prefs.page||0,0),pages.length-1);
+ const page=pages[idx]||{};
+ const isFirst=idx===0,isLast=idx===pages.length-1;
+ const bookDone=!!st.moduleProgress['book'];
+ const progressPct=pages.length?Math.round(((idx+1)/pages.length)*100):0;
+ const fontScale=prefs.fontScale||1;
+ const isOath=page.kind==='oath';
+ return `<div class="book-reader" style="--book-font-scale:${fontScale}">
+  <div class="book-reader-toolbar">
+   <div class="book-reader-progress"><span>Page ${idx+1} of ${pages.length}</span><div class="progress"><span style="width:${progressPct}%"></span></div></div>
+   <div class="book-reader-controls">
+    <button class="secondary book-font-dec" type="button" aria-label="Decrease text size">A-</button>
+    <button class="secondary book-font-inc" type="button" aria-label="Increase text size">A+</button>
+    <button class="secondary book-print" type="button" aria-label="Print this book">Print</button>
+    <button class="secondary book-bookmark" type="button" aria-label="Save my place">${prefs.bookmark===idx?'Bookmarked ✓':'Bookmark this page'}</button>
+    ${prefs.bookmark!=null&&prefs.bookmark!==idx?`<button class="secondary book-resume" type="button" aria-label="Resume from bookmark">Resume (p.${prefs.bookmark+1})</button>`:''}
+   </div>
+  </div>
+  <article class="book-page" data-page="${idx}">
+   ${page.chapter?`<span class="eyebrow">${escapeHtml(page.chapter)}</span>`:''}
+   ${page.heading?`<h1>${escapeHtml(page.heading)}</h1>`:''}
+   <div class="book-page-body">${page.html||''}</div>
+   ${page.videoUrl?`<div class="book-page-video"><video controls preload="metadata" src="${escapeHtml(page.videoUrl)}"${page.videoPoster?` poster="${escapeHtml(page.videoPoster)}"`:''}></video></div>`:''}
+   ${isOath?renderBookOathBlock(st,page):''}
+  </article>
+  <div class="book-reader-nav">
+   <button class="secondary book-prev" type="button" ${isFirst?'disabled':''}>← Previous page</button>
+   ${isLast
+     ?`<button class="primary book-finish" type="button" ${bookDone?'disabled':''}>${bookDone?'Marked complete ✓':'Finish and mark complete'}</button>`
+     :`<button class="primary book-next" type="button">Next page →</button>`}
+  </div>
+ </div>`;
+}
+function renderBookOathBlock(st,page){
+ const signed=!!st.attested;
+ return `<div class="book-oath-block">
+  <label class="cs-field"><span>Type your full name to sign</span><input type="text" id="bookOathName" placeholder="Your full name" ${signed?'disabled':''} value="${signed?escapeHtml(st.oathName||''):''}"></label>
+  <label class="l2-check-row"><input type="checkbox" id="bookOathCheck" ${signed?'checked disabled':''}><span>${escapeHtml(page.attestationLabel||'I have read and accept this.')}</span></label>
+  <button class="primary" id="bookOathSign" type="button" ${signed?'disabled':''}>${signed?'Signed ✓':'Sign the oath'}</button>
+  ${signed?`<p class="safety-note"><strong>Signed</strong><span>Recorded to your account${st.attestedAt?` on ${csFmtDate(st.attestedAt)}`:''}.</span></p>`:''}
+ </div>`;
+}
+function wireBookReader(lesson,c,st){
+ if(!isBookLesson(c))return;
+ const slug=lesson.slug,pages=c.book.pages,prefs=loadBookPrefs(slug);
+ const go=idx=>{prefs.page=Math.min(Math.max(idx,0),pages.length-1);saveBookPrefs(slug);paintLesson()};
+ document.querySelector('.book-prev')?.addEventListener('click',()=>go(prefs.page-1));
+ document.querySelector('.book-next')?.addEventListener('click',()=>go(prefs.page+1));
+ document.querySelector('.book-bookmark')?.addEventListener('click',()=>{prefs.bookmark=prefs.page;saveBookPrefs(slug);toast('Bookmarked this page');paintLesson()});
+ document.querySelector('.book-resume')?.addEventListener('click',()=>{if(prefs.bookmark!=null)go(prefs.bookmark)});
+ document.querySelector('.book-font-inc')?.addEventListener('click',()=>{prefs.fontScale=Math.min(Math.round(((prefs.fontScale||1)+0.1)*10)/10,1.5);saveBookPrefs(slug);paintLesson()});
+ document.querySelector('.book-font-dec')?.addEventListener('click',()=>{prefs.fontScale=Math.max(Math.round(((prefs.fontScale||1)-0.1)*10)/10,0.8);saveBookPrefs(slug);paintLesson()});
+ document.querySelector('.book-print')?.addEventListener('click',()=>window.print());
+ document.querySelector('.book-finish')?.addEventListener('click',async e=>{
+  const btn=e.currentTarget;btn.disabled=true;btn.textContent='Saving…';
+  if(isBundledFallbackLesson(lesson)||isLocalOnlyLesson(lesson)){
+   st.moduleProgress['book']=true;toast('Book marked complete');await saveProgress(lesson,st);paintLesson();return;
+  }
+  try{
+   const result=await recordCompletionRemotely(lesson.id,'module_complete','book',{});
+   Object.assign(st.moduleProgress,result.moduleProgress||{book:true});
+   toast('Book marked complete');
+  }catch(error){
+   toast(error.message||'Could not save this — check your connection and try again.');
+   btn.disabled=false;btn.textContent='Finish and mark complete';
+   return;
+  }
+  paintLesson();
+ });
+ document.querySelector('#bookOathSign')?.addEventListener('click',async()=>{
+  const nameInput=document.querySelector('#bookOathName'),checkInput=document.querySelector('#bookOathCheck');
+  const name=(nameInput?.value||'').trim();
+  if(!name){toast('Type your full name to sign');return}
+  if(!checkInput?.checked){toast('Check the box to confirm before signing');return}
+  const btn=document.querySelector('#bookOathSign');btn.disabled=true;btn.textContent='Signing…';
+  if(isBundledFallbackLesson(lesson)||isLocalOnlyLesson(lesson)){
+   st.attested=true;st.oathName=name;st.attestedAt=new Date().toISOString();
+   toast('Oath signed');await saveProgress(lesson,st);paintLesson();return;
+  }
+  try{
+   const result=await recordCompletionRemotely(lesson.id,'attestation','attestation',{checked:true,signed_name:name});
+   st.attested=typeof result.attested==='boolean'?result.attested:true;
+   st.oathName=name;st.attestedAt=new Date().toISOString();
+   toast('Oath signed');
+  }catch(error){
+   toast(error.message||'Could not save your signature — check your connection and try again.');
+   btn.disabled=false;btn.textContent='Sign the oath';
+   return;
+  }
+  paintLesson();
+ });
+}
 function wireLessonPlayer(){
- const lesson=activeLesson(),st=activeState();
+ const lesson=activeLesson(),st=activeState(),c=lesson?.content;
+ if(c)wireBookReader(lesson,c,st);
  document.querySelectorAll('.l2-jump').forEach(b=>b.onclick=()=>{st.tab=b.dataset.tab;paintLesson()});
  document.querySelectorAll('.l2-open-module').forEach(b=>b.onclick=()=>openLessonModule(+b.dataset.module));
  document.querySelectorAll('.l2-open-case').forEach(b=>b.onclick=()=>openLessonCase(+b.dataset.case));

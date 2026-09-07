@@ -2600,3 +2600,31 @@ dialog:has(.lp-scope){width:min(980px,calc(100% - 32px))}
  .lp-scope .lp-term-body,.lp-scope .lp-acc-panel,.lp-scope .lp-ph-panel{display:block!important}
  .lp-scope .lp-video-frame,.lp-scope .lp-ph-frame{border:1px solid #999;background:#fff!important;color:#000!important}
 }
+
+/* ---- Book module type (paginated reader) ---- */
+.book-reader{max-width:760px;margin:0 auto;font-size:calc(1em * var(--book-font-scale, 1))}
+.book-reader-toolbar{display:flex;flex-wrap:wrap;gap:14px;align-items:center;justify-content:space-between;margin-bottom:18px}
+.book-reader-progress{flex:1 1 220px;min-width:180px}
+.book-reader-progress>span{display:block;font-size:12px;color:var(--muted);margin-bottom:6px;font-weight:650}
+.book-reader-controls{display:flex;flex-wrap:wrap;gap:8px}
+.book-reader-controls button{font-size:12px;padding:8px 12px}
+.book-page{background:var(--panel);border:1px solid var(--line);border-radius:16px;padding:32px 36px;box-shadow:0 10px 30px rgba(0,0,0,.06);animation:book-page-turn .28s ease-out}
+.book-page h1{margin-top:4px;font-size:1.5em}
+.book-page-body{font-size:1em;line-height:1.7}
+.book-page-body p{margin:0 0 14px}
+.book-page-body ul,.book-page-body ol{margin:0 0 14px;padding-left:22px}
+.book-page-video{margin-top:20px}
+.book-page-video video{width:100%;border-radius:12px;border:1px solid var(--line);display:block}
+.book-oath-block{margin-top:26px;padding-top:22px;border-top:1px solid var(--line)}
+.book-reader-nav{display:flex;justify-content:space-between;gap:12px;margin-top:20px}
+@keyframes book-page-turn{from{opacity:0;transform:translateX(10px) rotateY(-4deg)}to{opacity:1;transform:translateX(0) rotateY(0)}}
+@media (prefers-reduced-motion: reduce){.book-page{animation:none}}
+@media (max-width:640px){
+ .book-page{padding:22px 20px}
+ .book-reader-nav{flex-direction:column}
+ .book-reader-nav button{width:100%}
+}
+@media print{
+ .book-reader-toolbar,.book-reader-nav,#level2Tabs,.l2-lesson-actions,#level2Header .page-actions{display:none!important}
+ .book-page{box-shadow:none;border:none;animation:none;page-break-after:always}
+}
