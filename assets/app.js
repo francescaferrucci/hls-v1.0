@@ -2340,7 +2340,7 @@ function normalizeLessonRow(row){
 }
 
 /* Courses with no published Supabase course row load entirely from the bundled package. */
-const BUNDLED_ONLY_COURSE_SLUGS=new Set(['clinical-skills']);
+const BUNDLED_ONLY_COURSE_SLUGS=new Set([]);
 function isBundledOnlyCourse(slug){return BUNDLED_ONLY_COURSE_SLUGS.has(slug)&&!!(bundledCourseLessonFallbacks[slug]||[]).length}
 function allowedCourseLessonsFor(slug){return courseOrderBySlug[slug]||null}
 function filterCourseLessons(slug,lessons){
