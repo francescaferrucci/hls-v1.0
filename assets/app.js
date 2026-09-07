@@ -2777,7 +2777,7 @@ async function saveProgress(lesson,st,opts={}){
 async function requestSignoff(lesson,st){
  if(isBundledFallbackLesson(lesson)){toast('Sign-off requests are unavailable while live lesson data is offline');return null}
  const uid=hlsAuth.user?.id; if(!uid)return null;
- const {data,error}=await sb.from('sign_offs').insert({user_id:uid,lesson_id:lesson.id,status:'pending'}).select().single();
+ const {data,error}=await sb.from('sign_offs').insert({user_id:uid,lesson_id:lesson.id,status:'pending',competency_id:lesson.competency_id||null}).select().single();
  if(error){toast('Sign-off request could not be submitted');return null}
  st.signoff=data;
  return data;
