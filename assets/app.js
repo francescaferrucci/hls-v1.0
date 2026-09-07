@@ -7484,12 +7484,778 @@ const CATHETER_CARE_LESSON_SLUG='catheter-care';
 const LABORATORY_PROCEDURES_LESSON_SLUG='laboratory-procedures';
 const CONTINUE_FLOW_LESSON_SLUGS=new Set([TRIAGE_REVIEW_LESSON_SLUG,SAMPLE_COLLECTION_LESSON_SLUG,CANINE_COMMUNICATION_LESSON_SLUG,IMAGING_SUPPORT_LESSON_SLUG,CASE_PRESENTATION_LESSON_SLUG,MEDICATION_SAFETY_LESSON_SLUG,ASEPSIS_LESSON_SLUG,CATHETER_CARE_LESSON_SLUG,LABORATORY_PROCEDURES_LESSON_SLUG]);
 let activeModule=null, quizAnswers={};
-const moduleModalState={saving:false,message:'',isError:false,reviewSaveStatus:'idle'};
+/* ============================================================================
+   Foundations Academy — Course 5 (Safety & Security) and Course 6
+   (Hannahware Basics) widget ports for the shared lesson engine.
+
+   Drop-in additions for repo_clone/assets/app.js. Written in the file's
+   existing compact style: plain top-level functions, no IIFE wrapper, no
+   "use strict" pragma (the engine file relies on its own top-level strict
+   context / bundler settings — matched here for a clean paste).
+
+   Namespacing: all classnames and identifiers use fs5/fs6 prefixes, NOT the
+   legacy l5-/l6- prefixes used by the standalone course-5/course-6 pages.
+   Confirmed collision: assets/styles.css already defines unrelated .l5-*
+   classes for "Integrated Medical Academy Level 5" content (.l5-continue,
+   .l5-course, .l5-course-grid, .l5-dashboard-grid, .l5-tool, .l5-tool-grid).
+   Confirmed zero collisions for fs5/fs6 across assets/app.js and
+   assets/styles.css as of this port (grepped before writing).
+
+   Wiring: call sites are added to renderModuleModal's widget-wiring block
+   (see reflection_module_diff.md for the exact before/after — that same
+   diff also covers the two calls into these functions), alongside the
+   existing wireCanineWidgets / wireImagingWidgets / wireAsepsisWidgets etc.
+   Both functions below are safe to call on every modal paint: each follows
+   wireCanineWidgets's idempotency pattern exactly —
+   `if(block.dataset.xReady==='1')return; block.dataset.xReady='1';` — so
+   re-invoking on a modal that has already wired its widgets is a no-op.
+   ========================================================================= */
+
+/* ----------------------------------------------------------------------
+   Shared icon system (course-5 and course-6 origin, merged/renamed).
+   Same construction as the standalone pages' icon()/iconWrap(): one circle
+   badge + one single-color glyph path, 0 0 90 90 canvas. Renamed to avoid
+   any future collision with per-academy icon helpers already present
+   elsewhere in app.js (e.g. classifyIcon-style helpers in other modules).
+   ---------------------------------------------------------------------- */
+const fs5Glyphs={
+ /* hazards — course-5 Module 2 (osha) and Module 7 (radiation) */
+ sharp:"M60 20l10 10-30 30-6 14 14-6 30-30-10-10zM30 62l-8 18 18-8-10-10z",
+ chemical:"M38 20h14v12l14 30a10 10 0 0 1-9 14H33a10 10 0 0 1-9-14l14-30V20zm3 8v6l-11 24h30l-11-24v-6h-8z",
+ wetfloor:"M45 18c10 14 18 24 18 33a18 18 0 0 1-36 0c0-9 8-19 18-33zm0 12c-6 9-10 16-10 21a10 10 0 0 0 20 0c0-5-4-12-10-21zM22 72h46v6H22z",
+ blockedexit:"M22 30h46v40H22V30zm6 6v28h34V36H28zm-6 12h46v6H22zM42 30h6v40h-6z",
+ petescape:"M32 26a6 6 0 0 1 6 6v8h-12v-8a6 6 0 0 1 6-6zm26 0a6 6 0 0 1 6 6v8H52v-8a6 6 0 0 1 6-6zM45 40c11 0 20 9 20 18 0 7-6 10-20 10s-20-3-20-10c0-9 9-18 20-18zm-27 6l8 6-8 6v-12z",
+ biohazard:"M45 16c9 14 17 24 17 33a17 17 0 0 1-34 0c0-9 8-19 17-33zm0 13c-6 9-11 16-11 20a11 11 0 0 0 22 0c0-4-5-11-11-20zm-6 20a6 6 0 1 0 12 0 6 6 0 0 0-12 0z",
+ /* PPE — course-5 Module 3 */
+ gloves:"M32 22h6v20h4V26h6v16h4V28h6v14h4v-8h6v30c0 10-7 18-18 18H44c-8 0-12-5-12-12V22zm6 32v10c0 4 2 6 6 6h12c8 0 12-5 12-12V50H38v4z",
+ gown:"M36 18l9 6 9-6 14 8-6 14 4 34H24l4-34-6-14 14-8zm0 9l-6 4 4 9-3 28h28l-3-28 4-9-6-4-8 5-10-5z",
+ mask:"M20 34l25-6 25 6v14c0 12-11 24-25 24S20 60 20 48V34zm6 5v9c0 9 8 18 19 18s19-9 19-18v-9l-19-4-19 4zm2 10h34v5H28v-5z",
+ eyeprotection:"M18 38c8-8 18-12 27-12s19 4 27 12v14c0 6-5 10-11 10-5 0-9-3-11-7h-10c-2 4-6 7-11 7-6 0-11-4-11-10V38zm7 4v10c0 2 2 4 4 4 3 0 5-2 5-5v-4h22v4c0 3 2 5 5 5 2 0 4-2 4-4V42c-6-6-14-9-20-9s-14 3-20 9z",
+ /* waste — course-5 Module 5 */
+ sharpsbin:"M26 30h38l-4 40a8 8 0 0 1-8 7H38a8 8 0 0 1-8-7l-4-40zm7 7l3 33h18l3-33H33zM22 20h44v8H22v-8z",
+ biobin:"M26 32h38l-4 38a8 8 0 0 1-8 7H38a8 8 0 0 1-8-7l-4-38zm7 7l3 31h18l3-31H33zM36 18h18l4 8H32l4-8zM45 42c5 7 9 13 9 17a9 9 0 0 1-18 0c0-4 4-10 9-17z",
+ paper:"M30 18h22l14 14v40H30V18zm6 6v42h24V36H48V24H36zm18 1v8h8l-8-8z",
+ laundry:"M26 26h38v46H26V26zm6 6v34h26V32H32zm13 5a12 12 0 1 1 0 24 12 12 0 0 1 0-24zm0 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM34 20h22v4H34v-4z",
+ /* emergencies — course-5 Module 6 */
+ fire:"M46 16c2 10 12 15 12 28 0 6-3 11-7 14 6-1 10-6 10-13 5 6 8 12 8 18 0 13-11 22-24 22s-24-9-24-21c0-14 12-22 16-32 2-5 3-11 2-16h7zm-1 22c-3 8-13 14-13 25 0 8 7 14 13 14s13-6 13-13c0-9-9-15-13-26z",
+ power:"M50 14l-4 24h14L40 76l4-26H30L50 14zm-8 30l-1 8h9l-1 6 8-14h-8l2-12-9 12z",
+ aggressivepet:"M24 24l12 8h18l12-8v18c0 16-9 28-21 28S24 58 24 42V24zm7 11v7c0 12 6 21 14 21s14-9 14-21v-7l-7 4H38l-7-4zm5 12h6l3 5 3-5h6l-6 10h-6l-6-10z",
+ medical:"M38 18h14v16h16v14H52v16H38V48H22V34h16V18zm6 6v16H28v2h16v16h2V42h16v-2H46V24h-2z",
+ earthquake:"M45 16a29 29 0 1 1 0 58 29 29 0 0 1 0-58zm0 6a23 23 0 0 0-22 17h14l4-9 5 14 5-11 3 6h13a23 23 0 0 0-22-17zm-22 23a23 23 0 0 0 44 0H50l-4-8-5 11-5-14-3 11H23z",
+ fume:"M28 34a12 12 0 0 1 22-7 11 11 0 0 1 16 9 10 10 0 0 1-3 20H32a11 11 0 0 1-4-22zm4 6a5 5 0 0 0 1 10h31a4 4 0 0 0 1-8l-5-1 1-5a5 5 0 0 0-8-4l-4 3-3-5a6 6 0 0 0-11 4l1 6h-4zM32 62h10v6H32v-6zm16 0h10v6H48v-6z",
+ /* radiation — course-5 Module 7 */
+ door:"M28 18h34v56H28V18zm6 6v44h22V24H34zm18 18a4 4 0 1 1 0 8 4 4 0 0 1 0-8z",
+ apron:"M36 18h18v6a9 9 0 0 0 9 6l4 2-4 12 3 30H24l3-30-4-12 4-2a9 9 0 0 0 9-6v-6zm6 6v1a15 15 0 0 1-11 11l2 7-3 25h30l-3-25 2-7a15 15 0 0 1-11-11v-1h-6z",
+ dosimeter:"M32 20h26v50H32V20zm6 6v38h14V26H38zm3 5h8v10h-8V31zm0 15h8v4h-8v-4zm0 8h8v4h-8v-4z",
+ unauthorized:"M45 20a12 12 0 1 1 0 24 12 12 0 0 1 0-24zm0 6a6 6 0 1 0 0 12 6 6 0 0 0 0-12zM24 74c0-13 9-22 21-22s21 9 21 22h-6c0-10-6-16-15-16s-15 6-15 16h-6zM60 20l10 10-4 4-10-10 4-4zm-4 14l10-10 4 4-10 10-4-4z",
+ clock:"M45 16a29 29 0 1 1 0 58 29 29 0 0 1 0-58zm0 6a23 23 0 1 0 0 46 23 23 0 0 0 0-46zm-3 6h6v18l13 8-3 5-16-10V28z",
+ distance:"M18 40h54v10H18V40zm6 6v-2h4v2h-4zm10 0v-2h4v2h-4zm10 0v-2h4v2h-4zm10 0v-2h4v2h-4zm10 0v-2h4v2h-4zM22 24h4v10h-4V24zm42 0h4v10h-4V24zm-38 4h34v3H26v-3z",
+ /* toggles — course-5 Module 4 (chemical) and Module 8 (security) */
+ sds:"M30 18h22l14 14v40H30V18zm6 6v42h24V36H48V24H36zm4 20h16v4H40v-4zm0 9h16v4H40v-4z",
+ storage:"M22 26h46v44H22V26zm6 6v14h34V32H28zm0 20v12h34V52H28zm8-14h8v6h-8v-6zm0 20h8v6h-8v-6z",
+ spillkit:"M26 32h38v38H26V32zm6 6v26h26V38H32zm4-16h18v8H36v-8zm9 20c4 6 7 11 7 14a7 7 0 0 1-14 0c0-3 3-8 7-14z",
+ eyewash:"M45 20c8 0 14 5 14 12h-6c0-4-3-6-8-6s-8 2-8 6h-6c0-7 6-12 14-12zm-3 12h6v14h16v6H26v-6h16V32zm-14 26h34v14H28V58zm6 6v2h22v-2H34z",
+ /* course-6 additions — glyph paths copied verbatim from the standalone
+    course-6/app.js GLYPHS map (new-for-L6 entries); door/sds/storage/
+    unauthorized/medical above are already carried unchanged from
+    course-5's map, matching course-6's own "carried" comment. */
+ search:"M41 22a19 19 0 1 1 0 38 19 19 0 0 1 0-38zm0 7a12 12 0 1 0 0 24 12 12 0 0 0 0-24zm16 30l4-4 13 13-4 4-13-13z",
+ verify:"M45 16l22 8v20c0 14-9 24-22 30-13-6-22-16-22-30V24l22-8zm0 7l-15 5v16c0 10 6 18 15 23 9-5 15-13 15-23V28l-15-5zm-9 21l-4 4 10 10 17-17-4-4-13 13-6-6z",
+ save:"M24 22h32l12 12v34H24V22z M30 28v12h24V28H30z M30 48h30v14H30V48z M36 53h18v4H36v-4z",
+ lock:"M45 18a14 14 0 0 1 14 14v6h5v30H26V38h5v-6a14 14 0 0 1 14-14zm0 6a8 8 0 0 0-8 8v6h16v-6a8 8 0 0 0-8-8z M32 44v18h26V44H32z M42 48h6v10h-6V48z",
+ person:"M45 20a13 13 0 1 1 0 26 13 13 0 0 1 0-26zm0 6a7 7 0 1 0 0 14 7 7 0 0 0 0-14zM23 74c0-13 10-22 22-22s22 9 22 22h-6c0-10-7-16-16-16s-16 6-16 16h-6z",
+ contactcard:"M20 26h50v38H20V26z M26 32v26h38V32H26z M31 37h12v12H31V37z M47 38h16v4H47v-4z M47 46h16v4H47v-4z M31 54h20v4H31v-4z",
+ calendar:"M28 20h6v8h22v-8h6v8h8v44H20V28h8v-8z M26 34v32h38V34H26z M32 39h8v8h-8v-8z M45 39h8v8h-8v-8z M58 39h6v8h-6v-8z M32 52h8v8h-8v-8z M45 52h8v8h-8v-8z",
+ arrival:"M38 20h30v50H38v-6h24V26H38v-6z M20 42h16v-9l15 12-15 12v-9H20v-6z",
+ steps:"M22 28h8v8h-8v-8z M38 30h30v5H38v-5z M22 42h8v8h-8v-8z M38 44h30v5H38v-5z M22 56h8v8h-8v-8z M38 58h30v5H38v-5z",
+ chart:"M34 18h22v6H34v-6z M26 24h12v6h14v-6h12v52H26V24z M32 36v34h26V36H32z M38 42h14v5H38v-5z M38 52h14v5H38v-5z M38 62h10v5H38v-5z",
+ teamwork:"M34 24a9 9 0 1 1 0 18 9 9 0 0 1 0-18zm0 5a4 4 0 1 0 0 8 4 4 0 0 0 0-8z M58 26a8 8 0 1 1 0 16 8 8 0 0 1 0-16zm0 5a3 3 0 1 0 0 6 3 3 0 0 0 0-6z M18 68c0-10 7-18 16-18s16 8 16 18h-6c0-7-4-12-10-12s-10 5-10 12h-6z M53 68c0-9 4-16 10-16s10 7 10 16h-6c0-6-2-10-4-10s-4 4-4 10h-6z",
+ ask:"M20 24h50v34H48l-13 13V58H20V24zM26 30v22h15v9l9-9h14V30H26z"
+};
+
+function fs5Icon(glyph){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('viewBox','0 0 90 90');
+ svg.setAttribute('aria-hidden','true');
+ svg.setAttribute('focusable','false');
+ const circle=document.createElementNS('http://www.w3.org/2000/svg','circle');
+ circle.setAttribute('cx','45');circle.setAttribute('cy','45');circle.setAttribute('r','42');
+ circle.setAttribute('class','fs5-icon-bg');
+ svg.appendChild(circle);
+ const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+ path.setAttribute('d',fs5Glyphs[glyph]||fs5Glyphs.sharp);
+ path.setAttribute('class','fs5-icon-glyph');
+ svg.appendChild(path);
+ return svg;
+}
+function fs5IconWrap(glyph){
+ const span=document.createElement('span');
+ span.className='fs5-icon';
+ span.appendChild(fs5Icon(glyph));
+ return span;
+}
+
+/* ----------------------------------------------------------------------
+   wireFoundationsSafetyWidgets(root) — course-5 "Safety & Security" ports:
+   hazard-spotting grid, PPE selector, toggle-switch checklist, waste
+   sorting, emergency response cards. All five look for their data-*
+   attributes under `root` (the modal content root) instead of the whole
+   document, and are idempotent per data-hazard-grid/data-ppe/etc. block —
+   matching wireCanineWidgets's per-block dataset-ready flag pattern so a
+   modal can be re-rendered without re-binding listeners twice.
+   ---------------------------------------------------------------------- */
+function wireFoundationsSafetyWidgets(root){
+ if(!root)return;
+ wireFs5HazardGrids(root);
+ wireFs5Ppe(root);
+ wireFs5Toggles(root);
+ wireFs5Waste(root);
+ wireFs5Emergencies(root);
+}
+
+const FS5_HAZARD_SETS={
+ osha:[
+  ['sharp','Unsecured sharp'],
+  ['chemical','Unlabeled chemical'],
+  ['wetfloor','Wet floor'],
+  ['blockedexit','Blocked exit'],
+  ['petescape','Pet escape risk'],
+  ['biohazard','Uncontained bodily fluid']
+ ],
+ radiation:[
+  ['door','Door unsecured'],
+  ['apron','No protective apron'],
+  ['dosimeter','No dosimeter badge'],
+  ['unauthorized','Unauthorized person present'],
+  ['clock','Unnecessary exposure time'],
+  ['distance','Insufficient distance']
+ ]
+};
+
+function wireFs5HazardGrids(root){
+ root.querySelectorAll('[data-hazard-grid]').forEach(grid=>{
+  if(grid.dataset.fs5HazardReady==='1')return;
+  grid.dataset.fs5HazardReady='1';
+  const key=grid.getAttribute('data-hazard-grid');
+  const set=FS5_HAZARD_SETS[key];
+  if(!set)return;
+  const hint=grid.getAttribute('data-hint')||'Click to inspect';
+  const status=root.querySelector(`[data-hazard-status="${key}"]`);
+  const total=set.length;
+  function report(){
+   const found=grid.querySelectorAll('.fs5-hazard.found').length;
+   if(!status)return;
+   status.textContent=found===total
+    ?`Excellent. You found all six hazards.`
+    :`Hazards found: ${found} of ${total}.`;
+   status.classList.toggle('correct',found===total);
+  }
+  set.forEach(([glyph,label])=>{
+   const btn=document.createElement('button');
+   btn.type='button';
+   btn.className='fs5-hazard';
+   btn.setAttribute('data-hazard',label);
+   btn.appendChild(fs5IconWrap(glyph));
+   const strong=document.createElement('strong');
+   strong.textContent=label;
+   btn.appendChild(strong);
+   const small=document.createElement('small');
+   small.textContent=hint;
+   btn.appendChild(small);
+   btn.addEventListener('click',()=>{
+    btn.classList.add('found');
+    small.textContent='Identified';
+    report();
+   });
+   grid.appendChild(btn);
+  });
+  report();
+ });
+}
+
+const FS5_PPE_ITEMS=[
+ ['gloves','Gloves'],
+ ['gown','Gown'],
+ ['mask','Mask'],
+ ['eyeprotection','Eye protection']
+];
+
+function wireFs5Ppe(root){
+ root.querySelectorAll('[data-ppe]').forEach(wrap=>{
+  if(wrap.dataset.fs5PpeReady==='1')return;
+  wrap.dataset.fs5PpeReady='1';
+  const grid=wrap.querySelector('.fs5-ppe-grid');
+  const status=wrap.querySelector('.fs5-ppe-status');
+  if(!grid)return;
+  FS5_PPE_ITEMS.forEach(([glyph,label])=>{
+   const btn=document.createElement('button');
+   btn.type='button';
+   btn.className='fs5-ppe-item';
+   btn.setAttribute('aria-pressed','false');
+   btn.appendChild(fs5IconWrap(glyph));
+   const span=document.createElement('span');
+   span.className='fs5-ppe-label';
+   span.textContent=label;
+   btn.appendChild(span);
+   btn.addEventListener('click',()=>{
+    const on=btn.classList.toggle('selected');
+    btn.setAttribute('aria-pressed',on?'true':'false');
+   });
+   grid.appendChild(btn);
+  });
+  const check=wrap.querySelector('.fs5-ppe-check');
+  if(check){
+   check.addEventListener('click',()=>{
+    const items=Array.from(grid.querySelectorAll('.fs5-ppe-item'));
+    const all=items.length>0&&items.every(i=>i.classList.contains('selected'));
+    if(!status)return;
+    status.textContent=all
+     ?'Correct. Enhanced precautions apply in this scenario.'
+     :'Select all four items for this isolation scenario.';
+    status.classList.toggle('correct',all);
+    status.classList.toggle('wrong',!all);
+   });
+  }
+ });
+}
+
+const FS5_TOGGLE_SETS={
+ chemical:[
+  ['sds','SDS binder or digital SDS access','on'],
+  ['storage','Chemical storage area','on'],
+  ['spillkit','Spill kit','on'],
+  ['eyewash','Eyewash station','on']
+ ],
+ security:[
+  ['door','Keep restricted areas controlled','on'],
+  ['unauthorized','Challenge or escort unauthorized visitors','on'],
+  ['sds','Protect passwords and Member information','on'],
+  ['storage','Secure keys and controlled substances','on'],
+  ['dosimeter','Report suspicious behavior','on'],
+  ['blockedexit','Allow former Team Members into treatment without permission','off']
+ ]
+};
+const FS5_TOGGLE_MESSAGES={
+ security:{
+  pass:'Correct. Access, information, keys, and controlled substances stay protected.',
+  fail:'Review the final statement carefully: former Team Members require authorization and normal visitor controls.'
+ }
+};
+
+function wireFs5Toggles(root){
+ root.querySelectorAll('[data-toggles]').forEach(list=>{
+  if(list.dataset.fs5ToggleReady==='1')return;
+  list.dataset.fs5ToggleReady='1';
+  const key=list.getAttribute('data-toggles');
+  const set=FS5_TOGGLE_SETS[key];
+  if(!set)return;
+  const status=root.querySelector(`[data-toggle-status="${key}"]`);
+  const autoSuccess=list.getAttribute('data-success');
+  function allCorrect(){
+   return Array.from(list.querySelectorAll('.fs5-switch'))
+    .every(s=>(s.getAttribute('data-should')==='on')===s.classList.contains('on'));
+  }
+  set.forEach(([glyph,label,should])=>{
+   const row=document.createElement('div');
+   row.className='fs5-toggle-row';
+   row.appendChild(fs5IconWrap(glyph));
+   const text=document.createElement('span');
+   text.className='fs5-toggle-label';
+   text.textContent=label;
+   row.appendChild(text);
+   const sw=document.createElement('button');
+   sw.type='button';
+   sw.className='fs5-switch';
+   sw.setAttribute('data-should',should);
+   sw.setAttribute('aria-pressed','false');
+   sw.setAttribute('aria-label',label);
+   sw.addEventListener('click',()=>{
+    const on=sw.classList.toggle('on');
+    sw.setAttribute('aria-pressed',on?'true':'false');
+    if(autoSuccess&&status&&allCorrect()){
+     status.textContent=autoSuccess;
+     status.classList.add('correct');
+     status.classList.remove('wrong');
+    }
+   });
+   row.appendChild(sw);
+   list.appendChild(row);
+  });
+  const check=root.querySelector(`[data-toggle-check="${key}"]`);
+  if(check&&status){
+   const msg=FS5_TOGGLE_MESSAGES[key]||{pass:'Correct.',fail:'Review each statement and try again.'};
+   check.addEventListener('click',()=>{
+    const pass=allCorrect();
+    status.textContent=pass?msg.pass:msg.fail;
+    status.classList.toggle('correct',pass);
+    status.classList.toggle('wrong',!pass);
+   });
+  }
+ });
+}
+
+const FS5_WASTE_ITEMS=[
+ ['sharp','Used needle','sharps'],
+ ['biohazard','Blood-soaked gauze','bio'],
+ ['paper','Clean paper wrapper','trash'],
+ ['laundry','Soiled bedding','laundry']
+];
+const FS5_WASTE_ZONES=[
+ ['paper','trash','Regular Trash'],
+ ['biobin','bio','Biohazard'],
+ ['sharpsbin','sharps','Sharps'],
+ ['laundry','laundry','Laundry']
+];
+
+function wireFs5Waste(root){
+ root.querySelectorAll('[data-waste]').forEach(wrap=>{
+  if(wrap.dataset.fs5WasteReady==='1')return;
+  wrap.dataset.fs5WasteReady='1';
+  const tokens=wrap.querySelector('.fs5-waste-tokens');
+  const zones=wrap.querySelector('.fs5-waste-zones');
+  const status=wrap.querySelector('.fs5-waste-status');
+  if(!tokens||!zones)return;
+  let selected=null;
+  function say(text,good){
+   if(!status)return;
+   status.textContent=text;
+   status.classList.toggle('correct',good===true);
+   status.classList.toggle('wrong',good===false);
+  }
+  FS5_WASTE_ITEMS.forEach(([glyph,label,type])=>{
+   const btn=document.createElement('button');
+   btn.type='button';
+   btn.className='fs5-waste-item';
+   btn.setAttribute('data-type',type);
+   btn.setAttribute('data-item',label);
+   btn.appendChild(fs5IconWrap(glyph));
+   const span=document.createElement('span');
+   span.className='fs5-waste-label';
+   span.textContent=label;
+   btn.appendChild(span);
+   btn.addEventListener('click',()=>{
+    tokens.querySelectorAll('.fs5-waste-item').forEach(x=>x.classList.remove('selected'));
+    btn.classList.add('selected');
+    selected=btn;
+   });
+   tokens.appendChild(btn);
+  });
+  FS5_WASTE_ZONES.forEach(([glyph,type,label])=>{
+   const zone=document.createElement('div');
+   zone.className='fs5-waste-zone';
+   zone.setAttribute('data-zone',type);
+   zone.setAttribute('role','button');
+   zone.setAttribute('tabindex','0');
+   zone.appendChild(fs5IconWrap(glyph));
+   const strong=document.createElement('strong');
+   strong.textContent=label;
+   zone.appendChild(strong);
+   const small=document.createElement('small');
+   small.textContent='Click after selecting an item';
+   zone.appendChild(small);
+   const bin=document.createElement('div');
+   bin.className='fs5-waste-zone-items';
+   zone.appendChild(bin);
+   function drop(){
+    if(!selected){say('Select an item first.',false);return;}
+    if(selected.getAttribute('data-type')===type){
+     const chip=document.createElement('span');
+     chip.className='fs5-waste-chip';
+     chip.textContent=selected.getAttribute('data-item');
+     bin.appendChild(chip);
+     selected.disabled=true;
+     selected.classList.remove('selected');
+     selected.classList.add('placed');
+     selected=null;
+     say('Correct disposal choice.',true);
+    }else{
+     say('That item belongs in a different category.',false);
+    }
+   }
+   zone.addEventListener('click',drop);
+   zone.addEventListener('keydown',ev=>{
+    if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();drop();}
+   });
+   zones.appendChild(zone);
+  });
+ });
+}
+
+const FS5_EMERGENCIES=[
+ ['fire','Fire','Follow the evacuation route, communicate, and report to the rally point.'],
+ ['power','Power Failure','Protect patients and equipment, then notify hospital leadership.'],
+ ['aggressivepet','Aggressive Pet','Secure the area and escalate immediately.'],
+ ['medical','Medical Emergency','Notify the Medical Team and follow instructions.'],
+ ['earthquake','Earthquake','Protect yourself, then follow evacuation or shelter procedures.'],
+ ['fume','Gas or Fume Concern','Move away, warn others, and escalate.']
+];
+
+function wireFs5Emergencies(root){
+ root.querySelectorAll('[data-emergency-grid]').forEach(grid=>{
+  if(grid.dataset.fs5EmergencyReady==='1')return;
+  grid.dataset.fs5EmergencyReady='1';
+  FS5_EMERGENCIES.forEach(([glyph,name,response])=>{
+   const card=document.createElement('div');
+   card.className='fs5-emergency-card';
+   const btn=document.createElement('button');
+   btn.type='button';
+   btn.className='fs5-emergency-btn';
+   btn.setAttribute('data-emergency',name);
+   btn.setAttribute('aria-expanded','false');
+   btn.appendChild(fs5IconWrap(glyph));
+   const h4=document.createElement('strong');
+   h4.textContent=name;
+   btn.appendChild(h4);
+   const small=document.createElement('small');
+   small.textContent='Practice response';
+   btn.appendChild(small);
+   card.appendChild(btn);
+   const body=document.createElement('p');
+   body.className='fs5-emergency-response';
+   body.textContent=response;
+   card.appendChild(body);
+   btn.addEventListener('click',()=>{
+    const open=card.classList.toggle('revealed');
+    btn.setAttribute('aria-expanded',open?'true':'false');
+    small.textContent=open?'Correct response':'Practice response';
+   });
+   grid.appendChild(card);
+  });
+ });
+}
+
+/* ----------------------------------------------------------------------
+   wireFoundationsWorkflowWidgets(root) — course-6 "Hannahware Basics"
+   ports: habit-spotting grid, toggle-list (reuses fs5-toggle-row / fs5-switch,
+   same as the standalone page reusing .l5-toggle-row / .l5-switch), sequencing
+   widget, and role-matching widget.
+   ---------------------------------------------------------------------- */
+function wireFoundationsWorkflowWidgets(root){
+ if(!root)return;
+ wireFs6Habits(root);
+ wireFs6Toggles(root);
+ wireFs6Sequences(root);
+ wireFs6Match(root);
+}
+
+const FS6_HABIT_SETS={
+ navigation:[
+  ['search','Look up before you act','Start every task by finding the Member and Pet in the system. Working from memory, or from a record someone else left open, is how information lands in the wrong place.'],
+  ['verify','Confirm identity before charting','Check that the record in front of you belongs to the Pet you are actually working with. Names repeat, households have several Pets, and an entry in the wrong record is difficult to unwind.'],
+  ['save','Save before switching','Confirm your entry is saved before you move to another record or task. An entry that was never saved is, to the next Team Member, an entry that never happened.'],
+  ["door","Close out properly","Finish and close the record when the task is done. It protects the Member's information and it stops the next Team Member from charting into a record you left open."],
+  ['ask','Ask before you guess','If you are unsure where something belongs or whether you are permitted to change it, ask your manager or mentor. A question costs seconds; a wrong entry can follow a Pet for years.']
+ ]
+};
+
+function wireFs6Habits(root){
+ root.querySelectorAll('[data-habits]').forEach(grid=>{
+  if(grid.dataset.fs6HabitReady==='1')return;
+  grid.dataset.fs6HabitReady='1';
+  const key=grid.getAttribute('data-habits');
+  const set=FS6_HABIT_SETS[key];
+  if(!set)return;
+  const status=root.querySelector(`[data-habit-status="${key}"]`);
+  const total=set.length;
+  function updateStatus(){
+   if(!status)return;
+   const revealed=grid.querySelectorAll('.fs6-habit.revealed').length;
+   status.textContent=revealed===total
+    ?'All five habits reviewed.'
+    :`Habits reviewed: ${revealed} of ${total}`;
+  }
+  set.forEach(([glyph,title,body],i)=>{
+   const card=document.createElement('div');
+   card.className='fs6-habit';
+   const btn=document.createElement('button');
+   btn.type='button';
+   btn.className='fs6-habit-btn';
+   btn.setAttribute('aria-expanded','false');
+   btn.appendChild(fs5IconWrap(glyph));
+   const strong=document.createElement('strong');
+   strong.textContent=title;
+   btn.appendChild(strong);
+   const small=document.createElement('small');
+   small.textContent='Why it matters';
+   btn.appendChild(small);
+   card.appendChild(btn);
+   const bodyEl=document.createElement('p');
+   bodyEl.className='fs6-habit-body';
+   bodyEl.textContent=body;
+   bodyEl.hidden=true;
+   card.appendChild(bodyEl);
+   btn.addEventListener('click',()=>{
+    const open=card.classList.toggle('revealed');
+    btn.setAttribute('aria-expanded',open?'true':'false');
+    bodyEl.hidden=!open;
+    updateStatus();
+   });
+   grid.appendChild(card);
+  });
+  updateStatus();
+ });
+}
+
+/* Module 2's toggle checklist reuses the fs5-toggle-row / fs5-switch component
+   above unchanged — only the data set differs from course-5's chemical/
+   security sets, so this walks the same code shape as wireFs5Toggles but
+   is kept as its own function/data table (FS6_TOGGLE_SETS) rather than
+   merged into FS5_TOGGLE_SETS, since course-6 content is logically owned
+   by the workflow-widgets entry point, not the safety one. */
+const FS6_TOGGLE_SETS={
+ information:[
+  ['verify','Verify identity before discussing or changing account information','on'],
+  ["person","Confirm you have the correct Member's record open before making a change",'on'],
+  ['contactcard','Update contact details as soon as a Member tells you they have changed','on'],
+  ['lock','Access only the Member information your current task requires','on'],
+  ['storage','Keep Member information on approved Hannah systems and channels','on'],
+  ["unauthorized","Share a Member's phone number with a friend who says they know the Member",'off']
+ ]
+};
+const FS6_TOGGLE_MESSAGES={
+ information:{
+  pass:'Correct. Member information stays accurate, accessed only as needed, and inside approved Hannah channels.',
+  fail:'Review the final statement carefully: Member information is never shared outside approved channels, even with someone who says they already know the Member.'
+ }
+};
+
+function wireFs6Toggles(root){
+ root.querySelectorAll('[data-toggles]').forEach(list=>{
+  if(list.dataset.fs6ToggleReady==='1')return;
+  const key=list.getAttribute('data-toggles');
+  const set=FS6_TOGGLE_SETS[key];
+  if(!set)return;
+  /* fs5 toggle wiring already claims data-toggles blocks it recognizes;
+     guard so this function only proceeds for keys in its own table, and
+     still sets its own ready-flag to remain idempotent independently. */
+  list.dataset.fs6ToggleReady='1';
+  const status=root.querySelector(`[data-toggle-status="${key}"]`);
+  const autoSuccess=list.getAttribute('data-success');
+  function allCorrect(){
+   return Array.from(list.querySelectorAll('.fs5-switch'))
+    .every(s=>(s.getAttribute('data-should')==='on')===s.classList.contains('on'));
+  }
+  set.forEach(([glyph,label,should])=>{
+   const row=document.createElement('div');
+   row.className='fs5-toggle-row';
+   row.appendChild(fs5IconWrap(glyph));
+   const text=document.createElement('span');
+   text.className='fs5-toggle-label';
+   text.textContent=label;
+   row.appendChild(text);
+   const sw=document.createElement('button');
+   sw.type='button';
+   sw.className='fs5-switch';
+   sw.setAttribute('data-should',should);
+   sw.setAttribute('aria-pressed','false');
+   sw.setAttribute('aria-label',label);
+   sw.addEventListener('click',()=>{
+    const on=sw.classList.toggle('on');
+    sw.setAttribute('aria-pressed',on?'true':'false');
+    if(autoSuccess&&status&&allCorrect()){
+     status.textContent=autoSuccess;
+     status.classList.add('correct');
+     status.classList.remove('wrong');
+    }
+   });
+   row.appendChild(sw);
+   list.appendChild(row);
+  });
+  const check=root.querySelector(`[data-toggle-check="${key}"]`);
+  if(check&&status){
+   const msg=FS6_TOGGLE_MESSAGES[key]||{pass:'Correct.',fail:'Review each statement and try again.'};
+   check.addEventListener('click',()=>{
+    const pass=allCorrect();
+    status.textContent=pass?msg.pass:msg.fail;
+    status.classList.toggle('correct',pass);
+    status.classList.toggle('wrong',!pass);
+   });
+  }
+ });
+}
+
+/* Steps carry their own glyph (matching course-6's original render, which
+   places an icon on both the token and, implicitly, its slot label once
+   filled) and a fixed presentation order ("order") distinct from the
+   scored/logical order implied by array position -- the learner must place
+   token index 0 into slot 0, index 1 into slot 1, etc.; "order" only
+   controls the shuffled left-to-right layout of the token tray. */
+const FS6_SEQUENCES={
+ checkin:{
+  steps:[
+   ['person','Confirm the Member and the Pet who arrived'],
+   ['calendar','Confirm the appointment details match'],
+   ['arrival','Update the arrival status in the system'],
+   ['teamwork','Notify the care team the Pet is ready']
+  ],
+  order:[2,0,3,1],
+  success:'Correct. Verify who arrived, confirm the appointment, make the arrival visible, then hand off to the care team.'
+ }
+};
+
+function wireFs6Sequences(root){
+ root.querySelectorAll('[data-sequence]').forEach(wrap=>{
+  if(wrap.dataset.fs6SeqReady==='1')return;
+  wrap.dataset.fs6SeqReady='1';
+  const key=wrap.getAttribute('data-sequence');
+  const def=FS6_SEQUENCES[key];
+  if(!def)return;
+  const slotsWrap=wrap.querySelector('.fs6-seq-slots');
+  const tokensWrap=wrap.querySelector('.fs6-seq-tokens');
+  const status=wrap.querySelector('.fs6-seq-status');
+  if(!slotsWrap||!tokensWrap)return;
+  const resetBtn=wrap.querySelector('.fs6-seq-reset');
+  let position=0;
+  function say(text,good){
+   if(!status)return;
+   status.textContent=text;
+   status.classList.toggle('correct',good===true);
+   status.classList.toggle('wrong',good===false);
+  }
+  function build(){
+   slotsWrap.textContent='';
+   tokensWrap.textContent='';
+   position=0;
+   def.steps.forEach((step,i)=>{
+    const slot=document.createElement('div');
+    slot.className='fs6-seq-slot';
+    slot.setAttribute('data-slot',String(i+1));
+    const num=document.createElement('span');
+    num.className='fs6-seq-num';
+    num.textContent=String(i+1);
+    slot.appendChild(num);
+    const label=document.createElement('span');
+    label.className='fs6-seq-slot-label';
+    label.textContent='Waiting';
+    slot.appendChild(label);
+    slotsWrap.appendChild(slot);
+   });
+   def.order.forEach(stepIndex=>{
+    const [glyph,label]=def.steps[stepIndex];
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.className='fs6-seq-token';
+    btn.setAttribute('data-step',String(stepIndex));
+    btn.setAttribute('data-label',label);
+    btn.appendChild(fs5IconWrap(glyph));
+    const span=document.createElement('span');
+    span.className='fs6-seq-token-label';
+    span.textContent=label;
+    btn.appendChild(span);
+    btn.addEventListener('click',()=>{
+     if(stepIndex!==position){
+      say('That step comes at a different point in the sequence.',false);
+      return;
+     }
+     const slot=slotsWrap.children[position];
+     if(slot){
+      slot.classList.add('filled');
+      const slotLabel=slot.querySelector('.fs6-seq-slot-label');
+      if(slotLabel)slotLabel.textContent=label;
+     }
+     btn.disabled=true;
+     btn.classList.add('placed');
+     position+=1;
+     if(position===def.steps.length)say(def.success,true);
+     else say(`Correct. Step ${position} of ${def.steps.length} placed.`,true);
+    });
+    tokensWrap.appendChild(btn);
+   });
+   say('Select the step that comes first.',null);
+  }
+  if(resetBtn)resetBtn.addEventListener('click',build);
+  build();
+ });
+}
+
+/* options: [roleCode, displayLabel] pairs used for BOTH the two choice
+   buttons rendered on every row; rows: [glyph, promptText, correctRoleCode]. */
+const FS6_MATCH_SETS={
+ roles:{
+  options:[['petnurse','PetNurse'],['aide','Nurse Aide']],
+  rows:[
+   ['medical','Performs the physical examination of the Pet','petnurse'],
+   ['ask','Verbalizes exam findings out loud during the examination','petnurse'],
+   ['chart','Performs the Hannahware data entry for those findings','aide'],
+   ['verify',"Confirms the correct Pet's record is open before entering",'aide'],
+   ['sds','Determines the treatment plan and follow-up','petnurse'],
+   ['steps','Asks for a finding to be repeated when it was not clear','aide']
+  ],
+  success:'Correct on all six. The PetNurse examines and verbalizes; the Nurse Aide confirms the record and performs the entry.'
+ }
+};
+
+function wireFs6Match(root){
+ root.querySelectorAll('[data-match]').forEach(wrap=>{
+  if(wrap.dataset.fs6MatchReady==='1')return;
+  wrap.dataset.fs6MatchReady='1';
+  const key=wrap.getAttribute('data-match');
+  const def=FS6_MATCH_SETS[key];
+  if(!def)return;
+  const rowsWrap=wrap.querySelector('.fs6-match-rows');
+  const status=wrap.querySelector('.fs6-match-status');
+  if(!rowsWrap)return;
+  const total=def.rows.length;
+  let correctCount=0;
+  def.rows.forEach(([glyph,label,correctRole])=>{
+   const row=document.createElement('div');
+   row.className='fs6-match-row';
+   row.setAttribute('data-correct',correctRole);
+   row.appendChild(fs5IconWrap(glyph));
+   const p=document.createElement('p');
+   p.className='fs6-match-prompt';
+   p.textContent=label;
+   row.appendChild(p);
+   const choices=document.createElement('div');
+   choices.className='fs6-match-choices';
+   def.options.forEach(([role,display])=>{
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.className='fs6-match-choice';
+    btn.setAttribute('data-role',role);
+    btn.textContent=display;
+    btn.addEventListener('click',()=>{
+     if(row.classList.contains('answered'))return;
+     choices.querySelectorAll('.fs6-match-choice').forEach(b=>b.disabled=true);
+     const isCorrect=role===correctRole;
+     btn.classList.add(isCorrect?'correct':'wrong');
+     if(!isCorrect){
+      const rightBtn=choices.querySelector(`[data-role="${correctRole}"]`);
+      if(rightBtn)rightBtn.classList.add('correct');
+     }
+     row.classList.add('answered');
+     row.classList.toggle('right',isCorrect);
+     if(isCorrect)correctCount+=1;
+     updateStatus();
+    });
+    choices.appendChild(btn);
+   });
+   row.appendChild(choices);
+   rowsWrap.appendChild(row);
+  });
+  function updateStatus(){
+   if(!status)return;
+   if(correctCount===total){
+    status.textContent=def.success;
+    status.classList.add('correct');
+    status.classList.remove('wrong');
+   }else{
+    status.textContent=`Matched correctly: ${correctCount} of ${total}.`;
+    status.classList.remove('correct','wrong');
+   }
+  }
+  updateStatus();
+ });
+}
+
+const moduleModalState={saving:false,message:'',isError:false,reviewSaveStatus:'idle',reflectionSavedText:'',reflectionSaved:false};
 function resetModuleModalState(){
  moduleModalState.saving=false;
  moduleModalState.message='';
  moduleModalState.isError=false;
  moduleModalState.reviewSaveStatus='idle';
+ moduleModalState.reflectionSavedText='';
+ moduleModalState.reflectionSaved=false;
 }
 function setModuleModalMessage(message,{error=false}={}){
  moduleModalState.message=message||'';
@@ -7550,6 +8316,26 @@ function openNextTriageModule(lesson,module){
  quizAnswers={};
  resetModuleModalState();
  renderModuleModal({focusHeading:true});
+}
+function renderManualCompleteMarkup(m,lesson,st){
+ const needsReflection=!!m.reflectionRequired;
+ const savedReflection=moduleModalState.reflectionSavedText||'';
+ const reflectionBlock=needsReflection?`
+  <div class="triage-reflection" style="margin:14px 0">
+   <label for="l2ReflectionText" style="display:block;font-weight:600;margin-bottom:6px">${m.reflectionPrompt||'Add a short reflection before completing this module.'}</label>
+   <textarea id="l2ReflectionText" rows="4" style="width:100%" placeholder="Type your reflection here…">${escapeHtml(savedReflection)}</textarea>
+   <div id="l2ReflectionStatus" class="${moduleModalState.reflectionSaved?'correct':''}" style="margin-top:6px;font-size:.86rem;color:var(--muted)">${moduleModalState.reflectionSaved?'Reflection saved.':''}</div>
+   <button class="secondary" id="l2SaveReflectionButton" style="margin-top:8px">Save reflection</button>
+  </div>`:'';
+ const canComplete=!needsReflection||moduleModalState.reflectionSaved;
+ return `<div class="triage-manual-complete">
+   <p>${m.completionBody||'Use this when you have reviewed the source content and are ready to mark the module complete.'}</p>
+   ${reflectionBlock}
+   <div class="triage-manual-actions">
+    <button class="secondary" id="l2CloseModuleModal">Return to curriculum</button>
+    <button class="primary" id="l2ManualCompleteButton" ${canComplete?'':'disabled aria-disabled="true"'}>${st.moduleProgress[m.id]?'Marked complete':'Mark module complete'}</button>
+   </div>
+  </div>`;
 }
 function triageManualActionMarkup(module,lesson){
  const saving=moduleModalState.saving;
@@ -7663,7 +8449,7 @@ function renderModuleModal(opts={}){
    ${moduleIsManual(m)
     ?usesTriageFlow
      ?triageManualActionMarkup(m,lesson)
-     :`<div class="triage-manual-complete"><p>${m.completionBody||'Use this when you have reviewed the source content and are ready to mark the module complete.'}</p><div class="triage-manual-actions"><button class="secondary" id="l2CloseModuleModal">Return to curriculum</button><button class="primary" id="l2ManualCompleteButton">${st.moduleProgress[m.id]?'Marked complete':'Mark module complete'}</button></div></div>`
+     :renderManualCompleteMarkup(m,lesson,st)
     :''}
    ${hasQuiz?`<div id="l2QuizContainer">${m.quiz.map((q,qi)=>renderModuleQuestion(q,qi,m.quiz[qi-1])).join('')}</div>`:''}
    <div id="l2QuizResult" style="margin-top:16px"></div>
@@ -7671,6 +8457,7 @@ function renderModuleModal(opts={}){
  document.querySelectorAll('#l2QuizContainer .decision-option').forEach(btn=>btn.onclick=()=>answerQuizQuestion(+btn.dataset.qi,+btn.dataset.oi));
  document.querySelectorAll('#l2QuizContainer .triage-inline-submit').forEach(btn=>btn.onclick=()=>answerQuizQuestion(+btn.dataset.qi));
  document.querySelector('#l2ManualCompleteButton')?.addEventListener('click',()=>{void completeManualModule()});
+ document.querySelector('#l2SaveReflectionButton')?.addEventListener('click',()=>{void saveModuleReflection()});
  document.querySelector('#l2CloseModuleModal')?.addEventListener('click',()=>closeActiveModuleToLesson({focusModuleId:m.id}));
  if(m.hwWidget)wireHwWidget(m.hwWidget);
  wireAnatomyWidgets(document.querySelector('#modalContent'));
@@ -7682,6 +8469,8 @@ function renderModuleModal(opts={}){
  wireAsepsisWidgets(document.querySelector('#modalContent'));
  wireCatheterWidgets(document.querySelector('#modalContent'));
  wireLaboratoryProceduresWidgets(document.querySelector('#modalContent'));
+ wireFoundationsSafetyWidgets(document.querySelector('#modalContent'));
+ wireFoundationsWorkflowWidgets(document.querySelector('#modalContent'));
  if(hasQuiz&&answeredCount===total)void renderQuizResult();
  if(opts.focusHeading)focusModuleModalHeading();
 }
@@ -7796,12 +8585,24 @@ async function completeManualModule(){
  const isRemote=!(isBundledFallbackLesson(lesson)||isLocalOnlyLesson(lesson));
  let saved=true;
  if(needsSave){
+  if(m.reflectionRequired&&!moduleModalState.reflectionSaved){
+   /* Defense in depth: the Mark complete button is already disabled client-side
+      until a reflection is saved (see renderManualCompleteMarkup), but guard the
+      network call too in case this function is ever invoked from elsewhere. */
+   setModuleModalMessage('Save your reflection before marking this module complete.',{error:true});
+   renderModuleModal();
+   return;
+  }
   if(isRemote){
    /* module_complete is the governed, self-report kind (see record-completion) -- the server
       validates the module isn't scored, merges it into moduleProgress, and recomputes
-      status/completed_at. The client never asserts moduleProgress[m.id] directly. */
+      status/completed_at. The client never asserts moduleProgress[m.id] directly.
+      When the module requires a reflection, the saved text rides along as an extra
+      payload field so record-completion can persist it server-side instead of the
+      client-only localStorage the standalone course-5/course-6 pages used. */
    try{
-    const result=await recordCompletionRemotely(lesson.id,'module_complete',m.id,{});
+    const extra=m.reflectionRequired?{reflection:moduleModalState.reflectionSavedText}:{};
+    const result=await recordCompletionRemotely(lesson.id,'module_complete',m.id,extra);
     Object.assign(st.moduleProgress,result.moduleProgress||{[m.id]:true});
     saved=await saveProgress(lesson,st);
    }catch(error){
@@ -7829,6 +8630,25 @@ async function completeManualModule(){
  if(!wasComplete)toast(`${m.title} complete`);
  modal.close();
  paintLesson();
+}
+async function saveModuleReflection(){
+ const m=activeModule;
+ const minChars=Number.isFinite(Number(m.reflectionMinChars))?Number(m.reflectionMinChars):25;
+ const textarea=document.querySelector('#l2ReflectionText');
+ const status=document.querySelector('#l2ReflectionStatus');
+ const value=(textarea?.value||'').trim();
+ if(value.length<minChars){
+  moduleModalState.reflectionSaved=false;
+  if(status){
+   status.textContent=`Add a little more detail before saving (minimum ${minChars} characters).`;
+   status.classList.remove('correct');
+   status.classList.add('wrong');
+  }
+  return;
+ }
+ moduleModalState.reflectionSavedText=value;
+ moduleModalState.reflectionSaved=true;
+ renderModuleModal();
 }
 /* Trusted aggregate-scoring call. The server reads its own quiz_responses ledger (populated
    verdict-by-verdict by submit-quiz-answer) rather than trusting anything the client tallied,
