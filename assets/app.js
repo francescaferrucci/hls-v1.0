@@ -16,8 +16,9 @@ const roleProfiles = {
  "General Manager": {manager:true,admin:true,readiness:84,continue:"Leadership Academy: Performance Management",progress:64},
  "Pet Nurse": {manager:false,admin:false,readiness:81,continue:"Medical Academy: Patient Assessment",progress:58},
  "DVM / Practitioner": {manager:false,admin:false,readiness:88,continue:"Diagnostic Testing Protocols",progress:73},
- // Member Service Success is a real, browser-local course: its progress is read
- // from its own storage namespace instead of a hard-coded prototype percentage.
+ // Member Service Success is now a real Supabase-backed lesson in the shared
+ // engine; this row keeps the prototype dashboard's placeholder percentage,
+ // same as other academies in this legacy section without a dedicated view.
  "Service Coordinator": {manager:false,admin:false,readiness:86,continue:"Member Service Success",progress:0},
  "Membership Coordinator": {manager:false,admin:false,readiness:83,continue:"Membership Enrollment Accuracy",progress:49},
  "Member Advocate": {manager:false,admin:false,readiness:85,continue:"Medical Records Request Process",progress:78}
@@ -26,14 +27,12 @@ const roleProfiles = {
 const academies = [
  {id:"foundations",title:"Foundations Academy",track:"foundation",group:"Operations",icon:"H",progress:100,description:"Hannah culture, service philosophy, safety, compliance, and core expectations."},
  {id:"medical",title:"Medical Academy",track:"clinical",group:"Clinical",icon:"＋",progress:72,description:"Patient assessment, diagnostics, treatment workflows, and clinical communication."},
- {id:"client",title:"Member Services Academy",track:"client",group:"Member Services",icon:"☎",progress:0,ns:"hls.member-services.course-1",href:"academies/member-services/index.html",description:"Service Coordinator, Membership Coordinator, and Member Advocate pathways. Course 1, Member Service Success, is live."},
+ {id:"client",title:"Member Services Academy",track:"client",group:"Member Services",icon:"☎",progress:0,description:"Service Coordinator, Membership Coordinator, and Member Advocate pathways. Course 1, Member Service Success, is live in the Hannah Learning System."},
  {id:"leadership",title:"Leadership Academy",track:"leadership",group:"Leadership",icon:"★",progress:48,description:"Coaching, accountability, performance, team membersing, and operational leadership."},
  {id:"operations",title:"Operations Academy",track:"operations",group:"Operations",icon:"⚙",progress:56,description:"Billing, records, scheduling, inventory, systems, and quality processes."},
  {id:"ce",title:"Continuing Education",track:"ce",group:"Clinical",icon:"↗",progress:31,description:"Advanced professional growth and role-specific continuing education."}
 ];
 
-// Browser-local storage namespace for the live Member Services course.
-const MS_COURSE1_NS="hls.member-services.course-1";
 function localCoursePercent(ns){
  try{
   if(localStorage.getItem(ns+".complete")==="true") return 100;
@@ -51,7 +50,7 @@ function liveCourseForRole(role){
 }
 
 const courses = [
- {title:"Member Service Success",academy:"Member Services Academy",role:"Member Services",progress:0,ns:MS_COURSE1_NS,status:"assigned",duration:"55 min",due:"Assigned",track:"client",href:"academies/member-services/course-1/index.html"},
+ {title:"Member Service Success",academy:"Member Services Academy",role:"Member Services",progress:0,status:"assigned",duration:"55 min",due:"Assigned",track:"client"},
  {title:"Phone Answering Expectations",academy:"Member Services Academy",role:"Service Coordinator",progress:0,status:"assigned",duration:"12 min",due:"Jul 29",track:"client"},
  {title:"Diagnostic Testing Protocol",academy:"Medical Academy",role:"DVM / Practitioner",progress:42,status:"progress",duration:"18 min",due:"Jul 31",track:"clinical"},
  {title:"Nose-to-Tail Exam",academy:"Medical Academy",role:"Pet Nurse",progress:58,status:"progress",duration:"24 min",due:"Aug 3",track:"clinical"},
