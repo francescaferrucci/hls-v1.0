@@ -2675,6 +2675,121 @@ dialog:has(.lp-scope){width:min(980px,calc(100% - 32px))}
 .review-why{margin:0;font-size:.85rem;font-style:italic;color:var(--muted)}
 @media (max-width:640px){.assess-q{padding:13px}}
 
+/* ---- Book page-template kinds (ported from the legacy standalone Foundations Course
+   1/2 flip-book pages, restyled onto the shared engine's design tokens instead of the
+   legacy's hardcoded Hannah brand hex colors) ---- */
+.book-page[data-kind="cover"]{text-align:center;background:linear-gradient(150deg,var(--navy),var(--navy2));color:#fff;border-color:var(--navy2);padding:56px 36px}
+.book-page[data-kind="cover"] .eyebrow{color:#9fd6f0}
+.book-cover-logo{width:min(280px,70%);margin:0 auto 22px;display:block}
+.book-cover-system{text-transform:uppercase;letter-spacing:.14em;font-size:12px;color:#a9d1e3;margin:0 0 6px}
+.book-cover-subtitle{color:#d9edf5;font-size:15px;margin:6px 0 0}
+.book-cover-rule{width:64px;height:3px;background:var(--orange);border:0;margin:22px auto}
+.book-cover-part{font-size:12px;letter-spacing:.08em;text-transform:uppercase;color:#9fd6f0;margin:18px 0 0}
+.book-cover-version{font-size:11px;color:#7fb7d6;margin:6px 0 0}
+.book-page[data-kind="title"]{text-align:center;padding:52px 36px}
+.book-page[data-kind="title"] h1{font-size:2em}
+.book-page[data-kind="quote"]{display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;min-height:320px}
+.truth-block{margin-top:2.4rem;padding:1.6rem 0;border-top:2px solid var(--yellow);border-bottom:2px solid var(--yellow)}
+.truth-block span{display:block;text-transform:uppercase;letter-spacing:.12em;font-size:11px;color:var(--muted);margin-bottom:10px}
+.truth-block blockquote{margin:0;font-style:italic;font-size:clamp(1.25rem,2.4vw,2.1rem);color:var(--ink);line-height:1.4}
+.book-contents{list-style:none;margin:0;padding:0;display:grid;gap:2px}
+.book-contents li{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:11px 0;border-top:1px solid var(--line)}
+.book-contents li:first-child{border-top:0}
+.book-contents-link{flex:1;display:flex;justify-content:space-between;align-items:center;gap:12px;border:0;background:transparent;color:var(--ink);text-align:left;padding:2px 0;width:100%}
+.book-contents-link:before{content:"•";color:var(--blue);margin-right:8px}
+.book-contents-link:hover{color:var(--blue)}
+.book-contents li.future .book-contents-link{color:var(--muted);cursor:default}
+.book-contents li.future .book-contents-link:before{color:var(--muted)}
+.book-contents li.current .book-contents-link{font-weight:800;color:var(--blue)}
+.book-page[data-kind="reflection"] .reflection-label{display:block;font-weight:700;margin-bottom:8px}
+.book-page[data-kind="reflection"] textarea{width:100%;min-height:180px;border:1px solid var(--line);border-radius:12px;padding:14px;background:var(--panel);color:var(--ink);font:inherit;resize:vertical}
+.reflection-actions{display:flex;align-items:center;gap:12px;margin-top:12px}
+.reflection-status{font-size:12px;color:var(--green);opacity:0;transition:opacity .2s}
+.reflection-status.show{opacity:1}
+.challenge-list{display:grid;gap:10px;margin:0 0 16px;padding:0;list-style:none}
+.challenge-list label{display:flex;align-items:flex-start;gap:10px;padding:10px 0;border-top:1px solid var(--line)}
+.challenge-list label:first-child{border-top:0}
+.challenge-list input[type="checkbox"]{accent-color:var(--green);width:18px;height:18px;margin-top:2px;flex:0 0 auto}
+.challenge-progress{display:flex;align-items:center;gap:10px;margin-top:8px;font-size:12px;color:var(--muted)}
+.challenge-progress progress{flex:1;height:9px;accent-color:var(--green)}
+.book-page[data-kind="visual"]{text-align:center;background:linear-gradient(160deg,var(--soft),var(--panel))}
+.book-page[data-kind="visual"] .book-page-body{text-align:left}
+.viz-caption{border-left:3px solid var(--orange);padding:6px 0 6px 14px;min-height:3rem;margin-top:16px;text-align:left;color:var(--muted)}
+.book-page[data-kind="graduation"]{position:relative;overflow:hidden;background:radial-gradient(circle at 50% 20%,var(--soft),var(--panel) 70%);text-align:center}
+.graduation-card{position:relative;z-index:10;max-width:640px;margin:0 auto}
+.achievement-card{background:var(--panel);border:1px solid var(--line);border-radius:16px;box-shadow:var(--shadow);padding:26px;margin:20px auto;max-width:420px}
+.achievement-card span{display:block;text-transform:uppercase;letter-spacing:.1em;font-size:11px;color:var(--orange);font-weight:800}
+.achievement-card strong{display:block;color:var(--navy);font-size:1.3rem;margin-top:6px}
+.confetti-stage{position:absolute;inset:0;z-index:5;overflow:hidden;pointer-events:none}
+.confetti-piece{position:absolute;top:-12%;left:var(--x,50%);color:var(--c,var(--orange));font-size:var(--size,18px);animation:confetti-fall var(--duration,5s) linear forwards}
+@keyframes confetti-fall{to{transform:translate3d(var(--drift,0),115vh,0) rotate(var(--spin,360deg));opacity:.15}}
+@media (prefers-reduced-motion: reduce){.confetti-piece{animation:none;display:none}}
+@media (max-width:640px){
+ .book-page[data-kind="cover"],.book-page[data-kind="title"],.book-page[data-kind="graduation"]{padding:34px 20px}
+}
+
+/* ---- Book widget page kind (kind:'widget') -- formative/practice interactions ported
+   from the legacy standalone Foundations Course 2 bespoke widgets. All completion state
+   is local-only (see bookPrefsCache widgets map further down in app.js), matching the
+   book-prefs pattern used for reading position -- never routed through
+   recordCompletionRemotely, since these are ungraded practice, not the scored exam. ---- */
+.book-widget{display:grid;gap:14px}
+.book-widget-instructions{color:var(--muted);margin:0 0 4px}
+/* flip-card */
+.flip-card{width:min(100%,500px);min-height:190px;margin:0 auto;padding:22px;border:1px solid var(--line);border-radius:16px;background:var(--soft);cursor:pointer;perspective:1000px;display:grid;place-items:center;text-align:center}
+.flip-card span{display:block;font-size:1.05em;line-height:1.5;transition:opacity .2s}
+.flip-card:hover{border-color:var(--blue)}
+.flip-card.flipped{background:var(--navy);color:#fff;border-color:var(--navy2)}
+.flip-card-cue{display:block;margin-top:14px;font-size:11px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.flip-card.flipped .flip-card-cue{color:#9fd6f0}
+/* knowledge-check (also used standalone inside scenario-card / roleplay pages) */
+.knowledge-check{display:grid;gap:14px;padding:20px;border:2px solid var(--blue);border-radius:14px;background:var(--panel)}
+.kc-prompt{margin:0;font-weight:700}
+.quiz-choices{display:grid;gap:9px}
+.quiz-choice{display:block;width:100%;text-align:left;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:12px;padding:12px 14px}
+.quiz-choice:hover{border-color:var(--blue);background:var(--soft)}
+.quiz-choice.chosen{border-color:var(--blue)}
+.quiz-choice.right{background:#e5f7f1;border-color:var(--green);color:#08705c}
+.quiz-choice.wrong{background:#fde8e8;border-color:var(--red);color:#963d3d}
+.kc-result{margin:0;padding:10px 12px;border-left:3px solid var(--line);border-radius:6px;background:var(--soft2);font-size:13px}
+.kc-result.is-correct{border-color:var(--green);color:#08705c}
+.kc-result.is-incorrect{border-color:var(--red);color:#963d3d}
+/* scenario-card / roleplay (a scenario-card followed by its own knowledge-check) */
+.scenario-card{padding:18px 20px;border-radius:14px;background:var(--soft2);border:1px solid var(--line)}
+.scenario-card p{margin:0;line-height:1.6}
+.roleplay-turn{display:grid;gap:14px}
+.roleplay-turn+.roleplay-turn{margin-top:18px;padding-top:18px;border-top:1px solid var(--line)}
+.roleplay-turn-label{display:block;text-transform:uppercase;letter-spacing:.08em;font-size:11px;color:var(--muted);font-weight:800}
+/* sorter (click-to-place, not drag-and-drop -- matches legacy interaction exactly) */
+.sorter{display:grid;gap:14px}
+.sort-chips{display:flex;flex-wrap:wrap;gap:8px}
+.sort-chip{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:8px 14px;font-size:13px}
+.sort-chip:hover{border-color:var(--blue)}
+.sort-chip.selected{border-color:var(--blue);background:var(--soft);box-shadow:0 0 0 2px var(--blue) inset}
+.sort-chip.placed{opacity:.9}
+.sort-chip.is-correct{border-color:var(--green);background:#e5f7f1;color:#08705c}
+.sort-chip.is-wrong{border-color:var(--red);background:#fde8e8;color:#963d3d}
+.sort-buckets{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.sort-bucket{border:2px dashed var(--line);border-radius:14px;padding:14px;min-height:110px;background:var(--soft2)}
+.sort-bucket:hover,.sort-bucket:focus-visible{border-color:var(--blue);background:var(--soft)}
+.sort-bucket h3{margin:0 0 10px;font-size:13px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted)}
+.bucket-items{display:flex;flex-wrap:wrap;gap:6px}
+.sort-status{margin:0;font-size:13px;color:var(--muted)}
+/* flowchart (click steps in order, sequence-activity in the legacy content) */
+.sequence-activity{display:flex;flex-wrap:wrap;gap:8px}
+.sequence-activity button{border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:9px 15px;font-size:13px}
+.sequence-activity button:hover{border-color:var(--blue)}
+.sequence-activity button.selected{background:var(--navy);border-color:var(--navy);color:#fff}
+.sequence-activity button.needs-reset{animation:activity-shake .45s ease}
+@keyframes activity-shake{20%,60%{transform:translateX(-4px)}40%,80%{transform:translateX(4px)}}
+.activity-status{margin:0;font-size:13px;color:var(--muted)}
+.activity-reveal{margin:0;padding:12px 14px;border-left:3px solid var(--green);border-radius:6px;background:#e5f7f1;color:#08705c;font-style:normal}
+@media (prefers-reduced-motion: reduce){.sequence-activity button.needs-reset{animation:none}}
+@media (max-width:640px){
+ .sort-buckets{grid-template-columns:1fr}
+ .flip-card{min-height:150px;padding:18px}
+}
+
 /* ==== Foundations Academy — Course 5 & 6 widget styles (added) ==== */
 /* ============================================================================
    Foundations Academy — Course 5 (Safety & Security) and Course 6

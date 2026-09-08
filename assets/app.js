@@ -2586,14 +2586,18 @@ function lessonPercent(lesson,st){
  if(c.checklistItems&&c.checklistItems.length)parts.push((Object.values(st.checklist).filter(Boolean).length/c.checklistItems.length)*100);
  if(c.cases&&c.cases.length)parts.push((st.casesCompleted.length/c.cases.length)*100);
  if(isBookLesson(c)){
-  if(bookHasOathPage(c)){
-   let bookPct=0;
-   if(st.moduleProgress['book'])bookPct+=50;
-   if(st.attested)bookPct+=50;
-   parts.push(bookPct);
-  }else{
-   parts.push(st.moduleProgress['book']?100:0);
-  }
+  /* Widget pages (formative practice) blend into the book's own share of the overall
+     percentage alongside "finished reading" (and "signed the oath" where present) --
+     but widget completion is local-only and never substitutes for actually finishing
+     the book or signing the oath, which stay their own required slices below. */
+  const widgetProg=bookWidgetProgress(lesson,c);
+  const readSlices=bookHasOathPage(c)?2:1;
+  const totalSlices=readSlices+(widgetProg?1:0);
+  let bookPct=0;
+  bookPct+=(st.moduleProgress['book']?100:0)/totalSlices;
+  if(bookHasOathPage(c))bookPct+=(st.attested?100:0)/totalSlices;
+  if(widgetProg)bookPct+=(widgetProg.total?(widgetProg.done/widgetProg.total)*100:0)/totalSlices;
+  parts.push(bookPct);
  }
  if(!parts.length)return 0;
  return Math.round(parts.reduce((a,b)=>a+b,0)/parts.length);
@@ -2961,6 +2965,27 @@ function loadBookPrefs(slug){
 function saveBookPrefs(slug){
  try{localStorage.setItem(bookPrefsKey(slug),JSON.stringify(bookPrefsCache[slug]||{}))}catch(e){/* ignore storage errors */}
 }
+/* Widget pages (kind:'widget') are formative/practice, not graded -- their completion
+   state (flipped, sorted, scenario choice made, etc.) lives in the same local-only
+   bookPrefs blob as reading position/bookmark/font-scale, under a per-page-id map, so it
+   survives reloads but never touches recordCompletionRemotely. bookWidgetProgress() below
+   folds that local map into the book's own completion percentage alongside "pages read". */
+function bookWidgetState(slug,pageId){
+ const prefs=loadBookPrefs(slug);
+ if(!prefs.widgets)prefs.widgets={};
+ if(!prefs.widgets[pageId])prefs.widgets[pageId]={};
+ return prefs.widgets[pageId];
+}
+function saveBookWidgetState(slug){saveBookPrefs(slug)}
+function bookWidgetIsDone(state){return !!(state&&state.done)}
+function bookWidgetPages(c){return isBookLesson(c)?c.book.pages.filter(p=>p&&p.kind==='widget'&&p.widget&&p.widget.type):[]}
+function bookWidgetProgress(lesson,c){
+ const pages=bookWidgetPages(c);
+ if(!pages.length)return null;
+ const prefs=loadBookPrefs(lesson.slug);
+ const done=pages.filter(p=>bookWidgetIsDone(prefs.widgets&&prefs.widgets[p.id])).length;
+ return{done,total:pages.length};
+}
 
 function paintLesson(){
  const lesson=activeLesson(),st=activeState();
@@ -3081,7 +3106,10 @@ function renderBookReader(lesson,c,st){
  const bookDone=!!st.moduleProgress['book'];
  const progressPct=pages.length?Math.round(((idx+1)/pages.length)*100):0;
  const fontScale=prefs.fontScale||1;
- const isOath=page.kind==='oath';
+ const kind=page.kind||'text';
+ const isOath=kind==='oath';
+ const isWidget=kind==='widget';
+ const isGraduation=kind==='graduation';
  return `<div class="book-reader" style="--book-font-scale:${fontScale}">
   <div class="book-reader-toolbar">
    <div class="book-reader-progress"><span>Page ${idx+1} of ${pages.length}</span><div class="progress"><span style="width:${progressPct}%"></span></div></div>
@@ -3093,11 +3121,16 @@ function renderBookReader(lesson,c,st){
     ${prefs.bookmark!=null&&prefs.bookmark!==idx?`<button class="secondary book-resume" type="button" aria-label="Resume from bookmark">Resume (p.${prefs.bookmark+1})</button>`:''}
    </div>
   </div>
-  <article class="book-page" data-page="${idx}">
+  <article class="book-page" data-page="${idx}" data-kind="${escapeHtml(kind)}">
    ${page.chapter?`<span class="eyebrow">${escapeHtml(page.chapter)}</span>`:''}
    ${page.heading?`<h1>${escapeHtml(page.heading)}</h1>`:''}
+   ${kind==='contents'?renderBookContentsNav(pages,idx):''}
    <div class="book-page-body">${page.html||''}</div>
    ${page.videoUrl?`<div class="book-page-video"><video controls preload="metadata" src="${escapeHtml(page.videoUrl)}"${page.videoPoster?` poster="${escapeHtml(page.videoPoster)}"`:''}></video></div>`:''}
+   ${kind==='reflection'?renderBookReflectionBlock(lesson,page):''}
+   ${kind==='activity'&&page.checklist?renderBookChecklistBlock(lesson,page):''}
+   ${isWidget?renderBookWidget(lesson,page):''}
+   ${isGraduation?'<div class="confetti-stage" aria-hidden="true"></div>':''}
    ${isOath?renderBookOathBlock(st,page):''}
   </article>
   <div class="book-reader-nav">
@@ -3108,6 +3141,26 @@ function renderBookReader(lesson,c,st){
   </div>
  </div>`;
 }
+/* Contents page: jump-to-chapter list. Pages without a chapter are skipped; "future"
+   (not-yet-reached) chapters are shown greyed out and inert, matching the legacy
+   .book-contents "future" treatment -- reachability is simply "has the reader already
+   been at or past that page index", the same forward-progress signal the legacy static
+   site used, kept simple since the book has no separate per-chapter unlock gate. */
+function renderBookContentsNav(pages,currentIdx){
+ const seen=new Set();
+ const entries=pages.map((p,i)=>({p,i})).filter(({p})=>{
+  if(!p||!p.chapter)return false;
+  if(seen.has(p.chapter))return false;
+  seen.add(p.chapter);
+  return true;
+ });
+ if(!entries.length)return '';
+ return `<ol class="book-contents">${entries.map(({p,i})=>{
+  const future=i>currentIdx+1;
+  const current=p.chapter===((pages[currentIdx]||{}).chapter);
+  return `<li class="${future?'future':''} ${current?'current':''}"><button type="button" class="book-contents-link" data-goto-page="${i}" ${future?'disabled':''}><span>${escapeHtml(p.chapter)}</span><span>${p.heading?escapeHtml(p.heading):''}</span></button></li>`;
+ }).join('')}</ol>`;
+}
 function renderBookOathBlock(st,page){
  const signed=!!st.attested;
  return `<div class="book-oath-block">
@@ -3117,10 +3170,324 @@ function renderBookOathBlock(st,page){
   ${signed?`<p class="safety-note"><strong>Signed</strong><span>Recorded to your account${st.attestedAt?` on ${csFmtDate(st.attestedAt)}`:''}.</span></p>`:''}
  </div>`;
 }
+
+/* Reflection pages (kind:'reflection') are pure journaling with no compliance meaning --
+   the written text is saved locally only (bookPrefs.reflections map keyed by page.id),
+   the same local-only pattern as reading position/widget state, never sent to the server. */
+function renderBookReflectionBlock(lesson,page){
+ const prefs=loadBookPrefs(lesson.slug);
+ const saved=(prefs.reflections&&prefs.reflections[page.id])||'';
+ return `<label class="reflection-label" for="reflection-${escapeHtml(page.id)}">${escapeHtml(page.reflectionPrompt||'Your reflection')}</label>
+ <textarea id="reflection-${escapeHtml(page.id)}" data-reflection-page="${escapeHtml(page.id)}" rows="7">${escapeHtml(saved)}</textarea>
+ <div class="reflection-actions"><button type="button" class="secondary save-reflection">Save reflection</button><span class="reflection-status" role="status" aria-live="polite">Saved</span></div>`;
+}
+function wireBookReflection(slug,page){
+ const ta=document.querySelector(`[data-reflection-page="${page.id}"]`);
+ const btn=document.querySelector('.save-reflection');
+ const status=document.querySelector('.reflection-status');
+ if(!ta||!btn)return;
+ btn.addEventListener('click',()=>{
+  const prefs=loadBookPrefs(slug);
+  if(!prefs.reflections)prefs.reflections={};
+  prefs.reflections[page.id]=ta.value;
+  saveBookPrefs(slug);
+  if(status){status.classList.add('show');setTimeout(()=>status.classList.remove('show'),2200)}
+  toast('Reflection saved');
+ });
+}
+/* Activity/checklist pages (kind:'activity' with page.checklist:[{id,label}]) -- local-only
+   progress, same pattern as reflections/widgets. Does not touch st.checklist (that array is
+   reserved for the lesson's own skills-lab rubric, a different, remotely-synced concept). */
+function renderBookChecklistBlock(lesson,page){
+ const prefs=loadBookPrefs(lesson.slug);
+ const checked=(prefs.checklists&&prefs.checklists[page.id])||{};
+ const items=page.checklist||[];
+ const doneCount=items.filter(it=>checked[it.id]).length;
+ return `<div class="challenge-list" data-checklist-page="${escapeHtml(page.id)}">${items.map(it=>`<label><input type="checkbox" data-checklist-item="${escapeHtml(it.id)}" ${checked[it.id]?'checked':''}><span>${escapeHtml(it.label)}</span></label>`).join('')}</div>
+ <div class="challenge-progress"><span>${doneCount} of ${items.length}</span><progress max="${items.length}" value="${doneCount}"></progress></div>`;
+}
+function wireBookChecklist(slug,page){
+ document.querySelectorAll('[data-checklist-item]').forEach(cb=>{
+  cb.addEventListener('change',()=>{
+   const prefs=loadBookPrefs(slug);
+   if(!prefs.checklists)prefs.checklists={};
+   if(!prefs.checklists[page.id])prefs.checklists[page.id]={};
+   prefs.checklists[page.id][cb.dataset.checklistItem]=cb.checked;
+   saveBookPrefs(slug);
+   paintLesson();
+  });
+ });
+}
+/* Graduation pages (kind:'graduation') -- confetti celebration, ported from the legacy
+   standalone Foundations Course 1 celebration effect. Respects prefers-reduced-motion by
+   skipping generation entirely, same as the legacy site did. */
+function fireBookConfetti(){
+ if(window.matchMedia&&window.matchMedia('(prefers-reduced-motion: reduce)').matches)return;
+ const stage=document.querySelector('.confetti-stage');
+ if(!stage||stage.dataset.fired==='1')return;
+ stage.dataset.fired='1';
+ const symbols=['●','◆','♥','★','🐾'];
+ const colors=['var(--orange)','var(--blue)','var(--green)','var(--navy2)','var(--yellow)'];
+ const frag=document.createDocumentFragment();
+ for(let i=0;i<72;i++){
+  const piece=document.createElement('span');
+  piece.className='confetti-piece';
+  piece.textContent=symbols[Math.floor(Math.random()*symbols.length)];
+  piece.style.setProperty('--x',`${Math.random()*100}%`);
+  piece.style.setProperty('--c',colors[Math.floor(Math.random()*colors.length)]);
+  piece.style.setProperty('--size',`${12+Math.random()*14}px`);
+  piece.style.setProperty('--duration',`${4+Math.random()*3}s`);
+  piece.style.setProperty('--drift',`${(Math.random()*200)-100}px`);
+  piece.style.setProperty('--spin',`${Math.random()*720}deg`);
+  frag.appendChild(piece);
+ }
+ stage.appendChild(frag);
+ setTimeout(()=>{stage.innerHTML=''},6500);
+}
+
+/* ---- Book widget page kind (kind:'widget') -- formative/practice interactions ----
+   page.widget = { type:'flip-card'|'scenario-card'|'sorter'|'flowchart'|'roleplay'|
+   'knowledge-check', ... }. Exact per-type field shapes are documented in
+   BOOK_WIDGETS_HANDOFF.md. Every widget's local completion state lives in
+   bookWidgetState(slug,page.id) (see above) and is written via saveBookWidgetState --
+   never recordCompletionRemotely, since these are formative practice, not the graded
+   final assessment. */
+function renderBookWidget(lesson,page){
+ const w=page.widget||{};
+ const state=bookWidgetState(lesson.slug,page.id);
+ switch(w.type){
+  case 'flip-card':return renderFlipCardWidget(w,state);
+  case 'knowledge-check':return renderKnowledgeCheckWidget(w,state);
+  case 'scenario-card':return renderScenarioCardWidget(w,state);
+  case 'sorter':return renderSorterWidget(w,state);
+  case 'flowchart':return renderFlowchartWidget(w,state);
+  case 'roleplay':return renderRoleplayWidget(w,state);
+  default:return '';
+ }
+}
+function renderFlipCardWidget(w,state){
+ const flipped=!!state.flipped;
+ return `<div class="book-widget" data-widget="flip-card">
+  <button type="button" class="flip-card ${flipped?'flipped':''}" aria-pressed="${flipped}">
+   <span>${escapeHtml(flipped?(w.back||''):(w.front||''))}</span>
+   <span class="flip-card-cue">${flipped?(w.backCue||'Tap to flip back'):(w.frontCue||'Tap to flip')}</span>
+  </button>
+ </div>`;
+}
+function renderKnowledgeCheckChoices(choices,chosen){
+ return `<div class="quiz-choices">${(choices||[]).map((ch,i)=>{
+  const isChosen=chosen===i;
+  const showState=chosen!=null&&(ch.correct||isChosen);
+  const cls=showState?(ch.correct?'right':'wrong'):'';
+  return `<button type="button" class="quiz-choice ${isChosen?'chosen':''} ${cls}" data-choice-idx="${i}">${escapeHtml(ch.text||'')}</button>`;
+ }).join('')}</div>`;
+}
+function renderKnowledgeCheckResult(choices,chosen){
+ if(chosen==null)return '<p class="kc-result" role="status" aria-live="polite"></p>';
+ const ch=(choices||[])[chosen]||{};
+ const correct=!!ch.correct;
+ return `<p class="kc-result ${correct?'is-correct':'is-incorrect'}" role="status" aria-live="polite">${correct?'✓ Correct.':'✗ Not quite.'} ${escapeHtml(ch.explain||'')}</p>`;
+}
+function renderKnowledgeCheckWidget(w,state){
+ const chosen=Number.isInteger(state.chosen)?state.chosen:null;
+ return `<div class="book-widget knowledge-check" data-widget="knowledge-check">
+  <p class="kc-prompt">${escapeHtml(w.prompt||'')}</p>
+  ${renderKnowledgeCheckChoices(w.choices,chosen)}
+  ${renderKnowledgeCheckResult(w.choices,chosen)}
+ </div>`;
+}
+function renderScenarioCardWidget(w,state){
+ const chosen=Number.isInteger(state.chosen)?state.chosen:null;
+ return `<div class="book-widget" data-widget="scenario-card">
+  <div class="scenario-card"><p>${w.scenario||''}</p></div>
+  <div class="knowledge-check">
+   <p class="kc-prompt">${escapeHtml(w.prompt||'')}</p>
+   ${renderKnowledgeCheckChoices(w.choices,chosen)}
+   ${renderKnowledgeCheckResult(w.choices,chosen)}
+  </div>
+ </div>`;
+}
+function renderSorterWidget(w,state){
+ const placements=state.placements||{};
+ const chips=w.chips||[],buckets=w.buckets||[];
+ const placedCount=Object.keys(placements).length;
+ const correctCount=Object.keys(placements).filter(chipId=>{
+  const chip=chips.find(x=>x.id===chipId);
+  return chip&&placements[chipId]===chip.category;
+ }).length;
+ const pool=chips.filter(ch=>!placements[ch.id]);
+ const chipBtn=ch=>`<button type="button" class="sort-chip ${state.active===ch.id?'selected':''}" data-chip="${escapeHtml(ch.id)}">${escapeHtml(ch.label)}</button>`;
+ const placedChipBtn=ch=>{
+  const correct=placements[ch.id]===ch.category;
+  return `<button type="button" class="sort-chip placed ${correct?'is-correct':'is-wrong'}" data-chip="${escapeHtml(ch.id)}">${escapeHtml(ch.label)}</button>`;
+ };
+ const statusText=placedCount===chips.length&&chips.length
+  ?(correctCount===chips.length?'All placed — nice work!':`${correctCount} of ${chips.length} placed correctly`)
+  :`${placedCount} of ${chips.length} placed`;
+ return `<div class="book-widget sorter" data-widget="sorter">
+  ${w.instructions?`<p class="book-widget-instructions">${escapeHtml(w.instructions)}</p>`:''}
+  <div class="sort-chips">${pool.map(chipBtn).join('')}</div>
+  <div class="sort-buckets">${buckets.map(b=>`<div class="sort-bucket" data-bucket="${escapeHtml(b.id)}" role="button" tabindex="0"><h3>${escapeHtml(b.label)}</h3><div class="bucket-items">${chips.filter(ch=>placements[ch.id]===b.id).map(placedChipBtn).join('')}</div></div>`).join('')}</div>
+  <p class="sort-status" role="status" aria-live="polite">${statusText}</p>
+ </div>`;
+}
+function renderFlowchartWidget(w,state){
+ const order=state.order||[];
+ const steps=w.steps||[];
+ const displaySteps=state.shuffled||steps;
+ const done=order.length===steps.length;
+ return `<div class="book-widget" data-widget="flowchart">
+  ${w.instructions?`<p class="book-widget-instructions">${escapeHtml(w.instructions)}</p>`:''}
+  <div class="sequence-activity" data-shake="${state.shake?'1':'0'}">${displaySteps.map(s=>`<button type="button" ${order.includes(s.id)?'disabled':''} class="${order.includes(s.id)?'selected':''} ${state.shake===s.id?'needs-reset':''}" data-step="${escapeHtml(s.id)}">${escapeHtml(s.label)}</button>`).join('')}</div>
+  <p class="activity-status" aria-live="polite">${done?'Correct order! See the summary below.':(w.hint||'Tap the steps in the correct order.')}</p>
+  ${done?`<blockquote class="activity-reveal">${escapeHtml(w.revealText||steps.map(s=>s.label).join(' → '))}</blockquote>`:''}
+ </div>`;
+}
+function renderRoleplayWidget(w,state){
+ const turns=w.turns||[];
+ const chosen=state.chosen||{};
+ return `<div class="book-widget" data-widget="roleplay">
+  ${turns.map((t,ti)=>{
+   const c=Number.isInteger(chosen[ti])?chosen[ti]:null;
+   return `<div class="roleplay-turn" data-turn="${ti}">
+    <span class="roleplay-turn-label">${escapeHtml(t.label||`Turn ${ti+1}`)}</span>
+    <div class="scenario-card"><p>${t.scenario||''}</p></div>
+    <div class="knowledge-check">
+     <p class="kc-prompt">${escapeHtml(t.prompt||'')}</p>
+     ${renderKnowledgeCheckChoices(t.choices,c)}
+     ${renderKnowledgeCheckResult(t.choices,c)}
+    </div>
+   </div>`;
+  }).join('')}
+ </div>`;
+}
+/* Widget wiring dispatcher -- called from wireBookReader whenever the current page is
+   kind:'widget'. Each per-type wire function mutates the same live state object returned
+   by bookWidgetState (a reference into prefs.widgets[page.id]), sets state.done once the
+   interaction is complete, persists via saveBookWidgetState, and repaints -- the same
+   full-repaint-on-interaction pattern the rest of the book reader already uses for
+   page-turn/bookmark/font-size, so no separate DOM-patching path is needed. */
+function wireBookWidget(lesson,page){
+ const w=page.widget||{};
+ switch(w.type){
+  case 'flip-card':return wireFlipCardWidget(lesson,page,w);
+  case 'knowledge-check':return wireKnowledgeCheckWidget(lesson,page,w);
+  case 'scenario-card':return wireScenarioCardWidget(lesson,page,w);
+  case 'sorter':return wireSorterWidget(lesson,page,w);
+  case 'flowchart':return wireFlowchartWidget(lesson,page,w);
+  case 'roleplay':return wireRoleplayWidget(lesson,page,w);
+ }
+}
+function wireFlipCardWidget(lesson,page,w){
+ const slug=lesson.slug;
+ document.querySelector('.flip-card')?.addEventListener('click',()=>{
+  const state=bookWidgetState(slug,page.id);
+  state.flipped=!state.flipped;
+  state.done=true;
+  saveBookWidgetState(slug);
+  paintLesson();
+ });
+}
+/* Shared by knowledge-check / scenario-card / roleplay -- a chosen answer index is
+   "done" the moment any choice is picked (the legacy behaviour explicitly lets the
+   Member change their answer as often as they like; the correct answer stays visible
+   once revealed, which the render function already handles via the chosen-index check). */
+function wireKnowledgeCheckWidget(lesson,page,w){
+ const slug=lesson.slug;
+ document.querySelectorAll('.quiz-choice').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+   const state=bookWidgetState(slug,page.id);
+   state.chosen=+btn.dataset.choiceIdx;
+   state.done=true;
+   saveBookWidgetState(slug);
+   paintLesson();
+  });
+ });
+}
+function wireScenarioCardWidget(lesson,page,w){wireKnowledgeCheckWidget(lesson,page,w)}
+function wireSorterWidget(lesson,page,w){
+ const slug=lesson.slug;
+ const chips=w.chips||[],buckets=w.buckets||[];
+ document.querySelectorAll('.sort-chip:not(.placed)').forEach(chip=>{
+  chip.addEventListener('click',()=>{
+   const state=bookWidgetState(slug,page.id);
+   state.active=state.active===chip.dataset.chip?null:chip.dataset.chip;
+   saveBookWidgetState(slug);
+   paintLesson();
+  });
+ });
+ const place=(chipId,bucketId)=>{
+  const state=bookWidgetState(slug,page.id);
+  if(!state.placements)state.placements={};
+  state.placements[chipId]=bucketId;
+  state.active=null;
+  state.done=Object.keys(state.placements).length===chips.length;
+  saveBookWidgetState(slug);
+  paintLesson();
+ };
+ document.querySelectorAll('.sort-bucket').forEach(bucket=>{
+  const activate=()=>{
+   const state=bookWidgetState(slug,page.id);
+   if(state.active)place(state.active,bucket.dataset.bucket);
+  };
+  bucket.addEventListener('click',activate);
+  bucket.addEventListener('keydown',e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();activate()}});
+ });
+ document.querySelectorAll('.sort-chip.placed').forEach(chip=>{
+  chip.addEventListener('click',()=>{
+   const state=bookWidgetState(slug,page.id);
+   if(state.placements)delete state.placements[chip.dataset.chip];
+   state.done=chips.length>0&&Object.keys(state.placements||{}).length===chips.length;
+   saveBookWidgetState(slug);
+   paintLesson();
+  });
+ });
+}
+function wireFlowchartWidget(lesson,page,w){
+ const slug=lesson.slug;
+ const steps=w.steps||[];
+ document.querySelectorAll('.sequence-activity button:not(:disabled)').forEach(btn=>{
+  btn.addEventListener('click',()=>{
+   const state=bookWidgetState(slug,page.id);
+   if(!state.shuffled)state.shuffled=steps.slice().sort(()=>Math.random()-0.5);
+   if(!state.order)state.order=[];
+   const stepId=btn.dataset.step;
+   const expected=steps[state.order.length]&&steps[state.order.length].id;
+   if(stepId===expected){
+    state.order.push(stepId);
+    state.shake=null;
+    state.done=state.order.length===steps.length;
+   }else{
+    state.shake=stepId;
+    setTimeout(()=>{const s=bookWidgetState(slug,page.id);if(s.shake===stepId){s.shake=null;saveBookWidgetState(slug);paintLesson()}},450);
+   }
+   saveBookWidgetState(slug);
+   paintLesson();
+  });
+ });
+}
+function wireRoleplayWidget(lesson,page,w){
+ const slug=lesson.slug;
+ const turns=w.turns||[];
+ document.querySelectorAll('.roleplay-turn').forEach(turnEl=>{
+  const ti=+turnEl.dataset.turn;
+  turnEl.querySelectorAll('.quiz-choice').forEach(btn=>{
+   btn.addEventListener('click',()=>{
+    const state=bookWidgetState(slug,page.id);
+    if(!state.chosen)state.chosen={};
+    state.chosen[ti]=+btn.dataset.choiceIdx;
+    state.done=turns.every((t,i)=>Number.isInteger(state.chosen[i]));
+    saveBookWidgetState(slug);
+    paintLesson();
+   });
+  });
+ });
+}
 function wireBookReader(lesson,c,st){
  if(!isBookLesson(c))return;
  const slug=lesson.slug,pages=c.book.pages,prefs=loadBookPrefs(slug);
  const go=idx=>{prefs.page=Math.min(Math.max(idx,0),pages.length-1);saveBookPrefs(slug);paintLesson()};
+ const page=pages[Math.min(Math.max(prefs.page||0,0),pages.length-1)]||{};
  document.querySelector('.book-prev')?.addEventListener('click',()=>go(prefs.page-1));
  document.querySelector('.book-next')?.addEventListener('click',()=>go(prefs.page+1));
  document.querySelector('.book-bookmark')?.addEventListener('click',()=>{prefs.bookmark=prefs.page;saveBookPrefs(slug);toast('Bookmarked this page');paintLesson()});
@@ -3128,6 +3495,11 @@ function wireBookReader(lesson,c,st){
  document.querySelector('.book-font-inc')?.addEventListener('click',()=>{prefs.fontScale=Math.min(Math.round(((prefs.fontScale||1)+0.1)*10)/10,1.5);saveBookPrefs(slug);paintLesson()});
  document.querySelector('.book-font-dec')?.addEventListener('click',()=>{prefs.fontScale=Math.max(Math.round(((prefs.fontScale||1)-0.1)*10)/10,0.8);saveBookPrefs(slug);paintLesson()});
  document.querySelector('.book-print')?.addEventListener('click',()=>window.print());
+ document.querySelectorAll('[data-goto-page]').forEach(b=>b.addEventListener('click',()=>go(+b.dataset.gotoPage)));
+ if(page.kind==='reflection')wireBookReflection(slug,page);
+ if(page.kind==='activity'&&page.checklist)wireBookChecklist(slug,page);
+ if(page.kind==='widget')wireBookWidget(lesson,page);
+ if(page.kind==='graduation')fireBookConfetti();
  document.querySelector('.book-finish')?.addEventListener('click',async e=>{
   const btn=e.currentTarget;btn.disabled=true;btn.textContent='Saving…';
   if(isBundledFallbackLesson(lesson)||isLocalOnlyLesson(lesson)){
