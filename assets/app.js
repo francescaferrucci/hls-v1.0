@@ -1755,6 +1755,58 @@ async function openMedicalAcademy(){
 }
 window.openMedicalAcademy=openMedicalAcademy;
 window.refreshMedicalAcademy=renderMedicalAcademy;
+
+/* Member Services Academy: one real Supabase-backed course today (Member Service
+   Success); the remaining role-track items are prototype placeholders that are
+   not yet built as real lessons, so they render as locked/coming-soon cards. */
+const memberServicesLevels=[
+ {n:1,title:'Member Service Success',desc:'Service standards, communication expectations, and the shared Cycle of Service every Member Services team member builds first.',real:true,slug:'member-service-success',label:'Member Service Success'},
+ {n:2,title:'Phone Answering Expectations',desc:'Three-ring standard, cold transfers, and high-volume call handling for Service Coordinators.',real:false},
+ {n:3,title:'Membership Enrollment Accuracy',desc:'Accurate membership setup, plan selection, and enrollment documentation for Membership Coordinators.',real:false},
+ {n:4,title:'Cycle of Service',desc:'Member experience standards from arrival through follow-up.',real:false},
+ {n:5,title:'Medical Records Request Process',desc:'Hannahware workflow for Member medical record requests handled by Member Advocates.',real:false}
+];
+function memberServicesLevelsForRender(){
+ return memberServicesLevels.map(level=>{
+  if(!level.real)return level;
+  const snap=courseLevelSnapshot(level.slug);
+  return{...level,progress:snap.pct,status:snap.status};
+ });
+}
+function renderMemberServicesAcademy(){
+ const grid=document.querySelector('#memberServicesLevelGrid'); if(!grid)return;
+ const levels=memberServicesLevelsForRender();
+ grid.innerHTML=levels.map(l=>l.real?`<article class="level-card" data-member-level="${l.n}"><div class="section-head"><div class="level-number">${l.n}</div><span class="badge ${l.status==='Complete'?'good':l.status==='In progress'?'warning':'neutral'}">${l.status}</span></div><h2>${l.title}</h2><p>${l.desc}</p><div class="progress"><span style="width:${l.progress}%"></span></div><div class="card-footer"><strong>${l.progress}%</strong><button class="primary member-level-open" data-level="${l.n}">${l.progress>=100?'Review':l.progress>0?'Continue':'Open Lesson'}</button></div></article>`:`<article class="level-card locked" data-member-level="${l.n}"><div class="section-head"><div class="level-number">${l.n}</div><span class="badge neutral">Coming soon</span></div><h2>${l.title}</h2><p>${l.desc}</p><div class="progress"><span style="width:0%"></span></div><div class="card-footer"><strong>Not yet available</strong><button class="secondary" disabled>Coming soon</button></div></article>`).join('');
+ document.querySelectorAll('.member-level-open').forEach(b=>b.onclick=()=>{const l=levels.find(x=>x.n===+b.dataset.level);if(l&&l.real)window.openCourseHub(l.slug,l.label)});
+ const realCount=memberServicesLevels.filter(l=>l.real).length;
+ const liveLevel=levels.find(l=>l.real);
+ const lessonsComplete=liveLevel&&liveLevel.status==='Complete'?1:0;
+ document.querySelector('#memberServicesAcademyMetrics').innerHTML=[[String(realCount),'Courses available'],[String(lessonsComplete),'Lessons complete'],[liveLevel?`${liveLevel.progress}%`:'0%','Member Service Success progress'],[String(memberServicesLevels.length-realCount),'Courses coming soon']].map(x=>`<div class="metric-card"><strong>${x[0]}</strong><span>${x[1]}</span></div>`).join('');
+}
+async function openMemberServicesAcademy(){
+ renderMemberServicesAcademy();
+ switchView('memberServicesAcademy');
+ try{
+  if(window.ensureCourseSnapshotLoaded)await window.ensureCourseSnapshotLoaded('member-service-success');
+  renderMemberServicesAcademy();
+ }catch(e){}
+}
+window.openMemberServicesAcademy=openMemberServicesAcademy;
+window.refreshMemberServicesAcademy=renderMemberServicesAcademy;
+
+/* Foundations Academy Courses 3-6: Supabase-backed in the shared engine.
+   Buttons are static markup in index.html (see .foundations-course-open);
+   Course 1 and 2 remain untouched <a> links to their standalone bundles. */
+const foundationsCourseLabels={
+ 'one-hannah-locations-teams':'One Hannah: Locations & Teams',
+ 'professionalism-culture':'Professionalism & Culture',
+ 'safety-security':'Safety & Security',
+ 'hannahware-basics':'Hannahware Basics'
+};
+document.querySelectorAll('.foundations-course-open').forEach(b=>b.onclick=()=>{
+ const slug=b.dataset.slug;
+ if(slug)window.openCourseHub(slug,foundationsCourseLabels[slug]||slug);
+});
 function openLevel5(tab){if(tab)l5State.tab=tab;persist();renderLevel5();switchView('level5')}
 
 function renderLevel5(){
@@ -1983,6 +2035,11 @@ function renderSurgicalDay(){
 document.addEventListener('click',e=>{
  const academy=e.target.closest('.academy-open');
  if(academy&&academy.dataset.title==='Medical Academy'){e.preventDefault();e.stopImmediatePropagation();openMedicalAcademy()}
+},true);
+// Intercept Member Services Academy actions before the generic prototype modal.
+document.addEventListener('click',e=>{
+ const academy=e.target.closest('.academy-open');
+ if(academy&&academy.dataset.title==='Member Services Academy'){e.preventDefault();e.stopImmediatePropagation();openMemberServicesAcademy()}
 },true);
 // Resume routes to a real course when the active role has one; otherwise it keeps
 // the existing Medical Academy prototype behavior.
@@ -2707,7 +2764,7 @@ function paintLevel2Hub(snapshot){
  }else{
   if(heroHeading)heroHeading.textContent=snapshot.lessons.length?`${snapshot.lessons[snapshot.lessons.length-1].title} is live now.`:'New lessons are on the way.';
   if(heroBody)heroBody.textContent=snapshot.planned.length?`The remaining ${snapshot.planned.length} ${currentCourse.label} lessons join this course as they're built and clinically reviewed.`:'All published lessons for this course are shown below.';
-  if(desc)desc.textContent=`${snapshot.lessons.length+snapshot.planned.length} core skills every clinical team member builds in this course.`;
+  {const skillCount=snapshot.lessons.length+snapshot.planned.length;if(desc)desc.textContent=`${skillCount} core skill${skillCount===1?'':'s'} every team member builds in this course.`;}
  }
  const tiles=snapshot.tiles;
  grid.innerHTML=tiles.map((t,i)=>{
@@ -2782,13 +2839,27 @@ async function requestSignoff(lesson,st){
  return data;
 }
 
-/* ---- Course hub (generic — works for any course slug) ---- */
+/* ---- Course hub (generic — works for any course slug) ----
+   level2Hub is shared across every academy's courses, so its eyebrow and back
+   button adapt to whichever academy owns the current course. Courses not listed
+   fall back to the original Medical Academy behavior (unchanged). */
+const courseAcademyContext={
+ 'member-service-success':{eyebrow:'Hannah Member Services Academy',backLabel:'← Member Services Academy',backAction:()=>window.openMemberServicesAcademy()},
+ 'one-hannah-locations-teams':{eyebrow:'Foundations Academy',backLabel:'← Foundations Academy',backAction:()=>switchView('foundationsAcademy')},
+ 'professionalism-culture':{eyebrow:'Foundations Academy',backLabel:'← Foundations Academy',backAction:()=>switchView('foundationsAcademy')},
+ 'safety-security':{eyebrow:'Foundations Academy',backLabel:'← Foundations Academy',backAction:()=>switchView('foundationsAcademy')},
+ 'hannahware-basics':{eyebrow:'Foundations Academy',backLabel:'← Foundations Academy',backAction:()=>switchView('foundationsAcademy')}
+};
+const defaultCourseAcademyContext={eyebrow:'Hannah Medical Academy',backLabel:'← Medical Academy',backAction:()=>window.openMedicalAcademy()};
 function paintCourseHubHeader(){
  const set=(sel,txt)=>{const el=document.querySelector(sel);if(el&&txt!=null)el.textContent=txt};
- set('#courseHubEyebrow','Hannah Medical Academy');
+ const ctx=courseAcademyContext[currentCourse.slug]||defaultCourseAcademyContext;
+ set('#courseHubEyebrow',ctx.eyebrow);
  set('#courseHubTitle',currentCourse.label);
  set('#courseHubHeroEyebrow','Course progress');
  set('#backToAcademiesL2','← '+currentCourse.label);
+ const backBtn=document.querySelector('#backToMedicalAcademyFromL2Hub');
+ if(backBtn){backBtn.textContent=ctx.backLabel;backBtn.onclick=ctx.backAction}
 }
 async function openCourseHub(slug,label){currentCourse={slug,label};paintCourseHubHeader();switchView('level2Hub');await renderLevel2Hub();scrollViewTop()}
 async function openLevel2Hub(){return openCourseHub('patient-assessment','Patient Assessment')}
@@ -2844,7 +2915,10 @@ window.invalidateLessonCache=slug=>{
 function paintLessonHeader(lesson){
  const h=lesson.content.header||{};
  const set=(sel,txt)=>{const el=document.querySelector(sel);if(el&&txt!=null)el.textContent=txt};
- set('#lessonEyebrow',h.eyebrow);
+ /* Lessons without a stored header.eyebrow (e.g. Member Service Success) would otherwise
+    leave whatever academy's eyebrow text was last painted on screen. Fall back to the
+    current course's academy context instead of a stale Medical Academy default. */
+ set('#lessonEyebrow',h.eyebrow||(courseAcademyContext[currentCourse.slug]||defaultCourseAcademyContext).eyebrow);
  set('#lessonTitle',h.title||lesson.title);
  set('#lessonSubtitle',h.subtitle||lesson.summary);
  set('#backToAcademiesL2','← '+currentCourse.label);
@@ -8247,6 +8321,486 @@ function wireFs6Match(root){
  });
 }
 
+
+/* ----------------------------------------------------------------------
+   wireFoundationsChoiceGrids(root) — shared inline knowledge-check
+   component used directly inside module `content` HTML across every
+   Foundations course (3, 4, 5, 6): a `.choice-grid[data-answer]` block
+   of `.decision-option[data-choice]` buttons that grades itself on click
+   and paints an adjacent `.choice-status` message. Course 3 and 4's
+   standalone app.js implement the base version; course 5 and 6's
+   standalone app.js extend it with an optional `data-explain` attribute
+   on the grid whose text is appended to the status line (see e.g.
+   academies/foundations/course-5/app.js). This single function covers
+   both — `data-explain` is simply absent on course 3/4 grids, so
+   appending it is a no-op there (matches those files' plain "Correct."
+   / "Not quite — the correct answer is highlighted above." text
+   exactly). Distinct from the generic end-of-module quiz array (`m.quiz`,
+   rendered into #l2QuizContainer via renderModuleQuestion/answerQuizQuestion).
+   Also wires the optional `.l4-coach` scenario-feedback panel that some
+   of these knowledge checks sit above (course-4 Module 5): clicking any
+   option in the paired choice-grid reveals the coach panel and shows the
+   paragraph tagged `data-coach` matching the clicked `data-choice` value.
+   ---------------------------------------------------------------------- */
+function wireFoundationsChoiceGrids(root){
+ if(!root)return;
+ root.querySelectorAll('.choice-grid[data-answer]').forEach(grid=>{
+  if(grid.dataset.fChoiceReady==='1')return;
+  grid.dataset.fChoiceReady='1';
+  const answer=grid.getAttribute('data-answer');
+  const explain=grid.getAttribute('data-explain')||'';
+  const status=grid.nextElementSibling&&grid.nextElementSibling.classList.contains('choice-status')
+   ?grid.nextElementSibling
+   :null;
+  const coach=grid.parentElement?grid.parentElement.querySelector('.l4-coach'):null;
+  grid.querySelectorAll('.decision-option').forEach(btn=>{
+   btn.addEventListener('click',()=>{
+    const choice=btn.getAttribute('data-choice');
+    const isCorrect=choice===answer;
+    grid.querySelectorAll('.decision-option').forEach(b=>b.classList.remove('correct','wrong'));
+    if(isCorrect){
+     btn.classList.add('correct');
+     if(status){status.textContent=('Correct. '+explain).trim();status.classList.remove('wrong');status.classList.add('correct')}
+    }else{
+     btn.classList.add('wrong');
+     const correctBtn=grid.querySelector(`[data-choice="${answer}"]`);
+     if(correctBtn)correctBtn.classList.add('correct');
+     if(status){status.textContent=('Not quite — the correct answer is highlighted above. '+explain).trim();status.classList.remove('correct');status.classList.add('wrong')}
+    }
+    if(coach){
+     coach.classList.add('revealed');
+     coach.querySelectorAll('[data-coach]').forEach(p=>{
+      p.classList.toggle('shown',p.getAttribute('data-coach')===choice);
+     });
+    }
+   });
+  });
+ });
+}
+
+/* ----------------------------------------------------------------------
+   wireFoundationsCultureWidgets(root) — course-4 "Professionalism &
+   Culture" ports the five bespoke widgets from academies/foundations/
+   course-4/app.js: value flip-cards, a sort/categorize activity, the
+   Hannah Translator phrase game, role-based uniform guide tabs, and the
+   appearance classify activity. Ported faithfully from that file's exact
+   interactions; only the DOM root changed (root instead of document) and
+   a dataset ready-flag was added per block for idempotent modal re-render,
+   matching the fs5/fs6 convention used elsewhere in this file.
+   ---------------------------------------------------------------------- */
+function shuffledFoundations(list){
+ const out=list.slice();
+ for(let i=out.length-1;i>0;i-=1){
+  const j=Math.floor(Math.random()*(i+1));
+  [out[i],out[j]]=[out[j],out[i]];
+ }
+ return out;
+}
+
+function wireFoundationsCultureWidgets(root){
+ if(!root)return;
+ wireL4FlipCards(root);
+ wireL4Sorter(root);
+ wireL4Translator(root);
+ wireL4RoleGuide(root);
+ wireL4Classify(root);
+}
+
+/* Module 1 — value flip cards */
+function wireL4FlipCards(root){
+ root.querySelectorAll('[data-flip-group]').forEach(group=>{
+  if(group.dataset.l4FlipReady==='1')return;
+  group.dataset.l4FlipReady='1';
+  const name=group.getAttribute('data-flip-group');
+  const cards=Array.from(group.querySelectorAll('.l4-flip-card'));
+  const progress=root.querySelector(`[data-flip-progress="${name}"]`);
+  const revealed=new Set();
+
+  function refresh(){
+   if(!progress)return;
+   progress.textContent=revealed.size===cards.length
+    ?`All ${cards.length} values revealed. These eight words are how professionalism is measured at Hannah.`
+    :`${revealed.size} of ${cards.length} values revealed.`;
+  }
+
+  cards.forEach((card,i)=>{
+   card.addEventListener('click',()=>{
+    const nowOpen=!card.classList.contains('flipped');
+    card.classList.toggle('flipped',nowOpen);
+    card.setAttribute('aria-expanded',String(nowOpen));
+    if(nowOpen)revealed.add(i);
+    refresh();
+   });
+  });
+  refresh();
+ });
+}
+
+/* Module 2 — sort / categorize */
+function wireL4Sorter(root){
+ root.querySelectorAll('[data-sorter]').forEach(sorter=>{
+  if(sorter.dataset.l4SortReady==='1')return;
+  sorter.dataset.l4SortReady='1';
+  const pool=sorter.querySelector('.l4-sort-pool');
+  const items=Array.from(sorter.querySelectorAll('.l4-sort-item'));
+  const zones=Array.from(sorter.querySelectorAll('.l4-sort-zone'));
+  const status=sorter.querySelector('.l4-sort-status');
+  const resetBtn=sorter.querySelector('.l4-sort-reset');
+  let active=null;
+
+  function say(message,tone){
+   if(!status)return;
+   status.textContent=message;
+   status.classList.remove('correct','wrong');
+   if(tone)status.classList.add(tone);
+  }
+
+  function placedCount(){
+   return items.filter(it=>it.classList.contains('placed')).length;
+  }
+
+  function clearActive(){
+   if(active)active.classList.remove('selected');
+   active=null;
+   zones.forEach(z=>z.classList.remove('armed'));
+  }
+
+  items.forEach(item=>{
+   item.addEventListener('click',()=>{
+    if(item.classList.contains('placed'))return;
+    if(active===item){clearActive();say('Selection cleared.',null);return}
+    clearActive();
+    active=item;
+    item.classList.add('selected');
+    zones.forEach(z=>z.classList.add('armed'));
+    say(`"${item.textContent}" selected — now choose a column.`,null);
+   });
+  });
+
+  function assign(zone,ev){
+   // The active check must run before ignoring clicks that land on already-placed
+   // chips, otherwise a full column becomes unclickable at its center.
+   if(!active){
+    if(ev&&ev.target&&ev.target.closest&&ev.target.closest('.l4-sort-item'))return;
+    say('Select a behavior first, then choose a column.',null);
+    return;
+   }
+   const item=active;
+   const correct=item.getAttribute('data-bucket')===zone.getAttribute('data-zone');
+   clearActive();
+   item.classList.add('placed',correct?'correct':'wrong');
+   const bin=zone.querySelector('.l4-sort-zone-items');
+   if(bin)bin.appendChild(item);
+   const done=placedCount()===items.length;
+   if(correct){
+    say(done
+     ?'All six behaviors classified. Review any marked in red — those belong in the other column.'
+     :`Correct. "${item.textContent}" belongs here. ${items.length-placedCount()} to go.`,'correct');
+   }else{
+    say(`Not quite — "${item.textContent}" belongs in the other column.`,'wrong');
+   }
+  }
+
+  zones.forEach(zone=>{
+   zone.addEventListener('click',ev=>assign(zone,ev));
+   zone.addEventListener('keydown',ev=>{
+    if(ev.key==='Enter'||ev.key===' '){ev.preventDefault();assign(zone,null)}
+   });
+  });
+
+  if(resetBtn){
+   resetBtn.addEventListener('click',()=>{
+    clearActive();
+    items.forEach(item=>{
+     item.classList.remove('placed','correct','wrong','selected');
+     if(pool)pool.appendChild(item);
+    });
+    say('Activity reset.',null);
+   });
+  }
+ });
+}
+
+/* Module 3 — Hannah Translator game */
+const L4_TRANSLATOR_ROUNDS=[
+ {
+  phrase:'The owner called Corporate.',
+  options:[
+   {text:'The Member called Hannah Team Support.',correct:true,note:'Correct. “Owner” becomes Member, and “Corporate” becomes Hannah Team Support (HTS).'},
+   {text:'The client called the administrative office.',correct:false,note:'Both terms are still off-brand — “client” and “administrative office” are exactly what we replace.'},
+   {text:'The Pet Parent called Corporate.',correct:false,note:'Pet Parent is a valid Hannah term, but “Corporate” still needs to become Hannah Team Support.'}
+  ]
+ },
+ {
+  phrase:'The rabbit is ready.',
+  options:[
+   {text:'The bunny is ready.',correct:true,note:'Correct. Hannah says bunny, not rabbit.'},
+   {text:'The animal is ready.',correct:false,note:'“Animal” is replaced by Pet — and we can be more specific than that here.'},
+   {text:'The rabbit Pet is ready.',correct:false,note:'Still uses “rabbit.” The Hannah term is bunny.'}
+  ]
+ },
+ {
+  phrase:'The staff meeting begins at 2.',
+  options:[
+   {text:'The Team meeting begins at 2.',correct:true,note:'Correct. Staff becomes Team; individuals are Team Members.'},
+   {text:'The employee meeting begins at 2.',correct:false,note:'“Employee” is replaced by Team Member, so an employee meeting is still off-brand.'},
+   {text:'The department meeting begins at 2.',correct:false,note:'“Department” is replaced by Team as well — so this trades one off-brand word for another.'}
+  ]
+ },
+ {
+  phrase:'The receptionist will check the client in.',
+  options:[
+   {text:'The Service Coordinator will check the Member in.',correct:true,note:'Correct. Receptionist becomes Service Coordinator, and client becomes Member.'},
+   {text:'The receptionist will check the Member in.',correct:false,note:'Half right. Member is correct, but the role title is Service Coordinator.'},
+   {text:'The Service Coordinator will check the client in.',correct:false,note:'Half right. The role is correct, but “client” should be Member.'}
+  ]
+ },
+ {
+  phrase:'The feline in room 3 belongs to that client.',
+  options:[
+   {text:'The Cat in room 3 belongs to that Member.',correct:true,note:'Correct. Feline becomes Cat, and client becomes Member.'},
+   {text:'The feline in room 3 belongs to that Pet Parent.',correct:false,note:'Pet Parent works, but “feline” should be Cat.'},
+   {text:'The animal in room 3 belongs to that Member.',correct:false,note:'Member is right, but “animal” becomes Pet — and here we know it is a Cat.'}
+  ]
+ },
+ {
+  phrase:'Someone from the administrative office called about an employee.',
+  options:[
+   {text:'Someone from Hannah Team Support called about a Team Member.',correct:true,note:'Correct. Administrative office becomes Hannah Team Support (HTS); employee becomes Team Member.'},
+   {text:'Someone from Corporate called about a Team Member.',correct:false,note:'Team Member is right, but “Corporate” is also replaced by Hannah Team Support.'},
+   {text:'Someone from Hannah Team Support called about a staff person.',correct:false,note:'HTS is right, but “staff” becomes Team Member.'}
+  ]
+ }
+];
+
+function wireL4Translator(root){
+ root.querySelectorAll('[data-translator]').forEach(widget=>{
+  if(widget.dataset.l4TranslatorReady==='1')return;
+  widget.dataset.l4TranslatorReady='1';
+  const progress=widget.querySelector('.l4-translator-progress');
+  const phraseEl=widget.querySelector('.l4-translator-phrase');
+  const optionsEl=widget.querySelector('.l4-translator-options');
+  const feedbackEl=widget.querySelector('.l4-translator-feedback');
+  const nextBtn=widget.querySelector('.l4-translator-next');
+  const restartBtn=widget.querySelector('.l4-translator-restart');
+  let index=0;
+  let score=0;
+  let answered=false;
+  let shownOptions=[];
+
+  function render(){
+   const round=L4_TRANSLATOR_ROUNDS[index];
+   answered=false;
+   shownOptions=shuffledFoundations(round.options);
+   if(progress)progress.textContent=`Phrase ${index+1} of ${L4_TRANSLATOR_ROUNDS.length} · Score ${score}`;
+   if(phraseEl)phraseEl.textContent=`“${round.phrase}”`;
+   if(feedbackEl){feedbackEl.textContent='';feedbackEl.classList.remove('correct','wrong')}
+   if(nextBtn)nextBtn.hidden=true;
+   if(restartBtn)restartBtn.hidden=true;
+   if(!optionsEl)return;
+   optionsEl.textContent='';
+   shownOptions.forEach(option=>{
+    const btn=document.createElement('button');
+    btn.type='button';
+    btn.className='l4-translator-option';
+    btn.textContent=option.text;
+    btn.addEventListener('click',()=>choose(btn,option));
+    optionsEl.appendChild(btn);
+   });
+  }
+
+  function choose(btn,option){
+   if(answered)return;
+   answered=true;
+   if(option.correct)score+=1;
+   Array.from(optionsEl.children).forEach((child,i)=>{
+    child.disabled=true;
+    if(shownOptions[i].correct)child.classList.add('correct');
+   });
+   if(!option.correct)btn.classList.add('wrong');
+   if(feedbackEl){
+    feedbackEl.textContent=option.note;
+    feedbackEl.classList.toggle('correct',!!option.correct);
+    feedbackEl.classList.toggle('wrong',!option.correct);
+   }
+   if(progress)progress.textContent=`Phrase ${index+1} of ${L4_TRANSLATOR_ROUNDS.length} · Score ${score}`;
+   if(index<L4_TRANSLATOR_ROUNDS.length-1){
+    if(nextBtn)nextBtn.hidden=false;
+   }else{
+    if(feedbackEl){
+     feedbackEl.textContent=`${option.note} — Final score: ${score} of ${L4_TRANSLATOR_ROUNDS.length}.`;
+    }
+    if(restartBtn)restartBtn.hidden=false;
+   }
+  }
+
+  if(nextBtn)nextBtn.addEventListener('click',()=>{index+=1;render()});
+  if(restartBtn)restartBtn.addEventListener('click',()=>{index=0;score=0;render()});
+  render();
+ });
+}
+
+/* Module 4 — role-based uniform guide tabs */
+function wireL4RoleGuide(root){
+ root.querySelectorAll('[data-role-guide]').forEach(guide=>{
+  if(guide.dataset.l4RoleReady==='1')return;
+  guide.dataset.l4RoleReady='1';
+  const tabs=Array.from(guide.querySelectorAll('.l4-role-tab'));
+  const panels=Array.from(guide.querySelectorAll('.l4-role-panel'));
+
+  function select(role,focus){
+   tabs.forEach(tab=>{
+    const on=tab.getAttribute('data-role')===role;
+    tab.classList.toggle('active',on);
+    tab.setAttribute('aria-selected',String(on));
+    tab.tabIndex=on?0:-1;
+    if(on&&focus)tab.focus();
+   });
+   panels.forEach(panel=>{
+    panel.hidden=panel.getAttribute('data-role-panel')!==role;
+   });
+  }
+
+  tabs.forEach((tab,i)=>{
+   tab.addEventListener('click',()=>select(tab.getAttribute('data-role'),false));
+   tab.addEventListener('keydown',ev=>{
+    if(ev.key!=='ArrowRight'&&ev.key!=='ArrowLeft')return;
+    ev.preventDefault();
+    const step=ev.key==='ArrowRight'?1:-1;
+    const nextTab=tabs[(i+step+tabs.length)%tabs.length];
+    select(nextTab.getAttribute('data-role'),true);
+   });
+  });
+
+  if(tabs.length)select(tabs[0].getAttribute('data-role'),false);
+ });
+}
+
+/* Module 4 — appearance standards classification */
+const L4_CLASSIFY_GLYPHS={
+ hair:'M45 26c-13 0-22 9-22 21v9h44v-9c0-12-9-21-22-21Zm-14 30v-9c0-8 6-14 14-14s14 6 14 14v9Z',
+ fragrance:'M39 22h12v7h-12Zm-6 11h24v25a5 5 0 0 1-5 5H38a5 5 0 0 1-5-5Z',
+ jewelry:'M45 24a8 8 0 0 1 8 8h-6a2 2 0 0 0-4 0h-6a8 8 0 0 1 8-8Zm0 18a9 9 0 1 1 0 18 9 9 0 0 1 0-18Z',
+ footwear:'M26 40h16l6 8h14a6 6 0 0 1 6 6v6H26Z',
+ uniform:'M36 24h18l12 8-6 8-3-2v24H33V38l-3 2-6-8Z',
+ makeup:'M38 22h14l-2 12H40Zm1 16h12v22a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4Z',
+ ppe:'M24 38h42v6a21 21 0 0 1-42 0Zm-6 2h6v10h-6Zm48 0h6v10h-6Z',
+ tattoo:'M30 30h30v10a15 15 0 0 1-30 0Zm4 24h22v6H34Z',
+ nails:'M38 24h14v22a7 7 0 0 1-14 0Zm0 26h14v10H38Z'
+};
+
+const L4_CLASSIFY_ITEMS=[
+ {glyph:'hair',label:'Hair tied back and off the collar',answer:'ok',note:'Appropriate. Hair is secured, out of the face, and will not contact a Pet or a sterile field.'},
+ {glyph:'fragrance',label:'Cologne applied heavily before a shift',answer:'improve',note:'Needs improvement. Strong fragrance can distress Pets and trigger reactions in Members. Hannah is fragrance-light.'},
+ {glyph:'jewelry',label:'Small, plain stud earrings',answer:'ok',note:'Appropriate. Studs sit flush, cannot be grabbed, and do not interfere with PPE.'},
+ {glyph:'jewelry',label:'Long dangling necklace worn over scrubs',answer:'improve',note:'Needs improvement. Dangling jewelry is a grab hazard around Pets and cannot be sanitized between rooms.'},
+ {glyph:'uniform',label:'Clean, pressed Hannah scrub jacket',answer:'ok',note:'Appropriate. The uniform is intact, clean, and clearly identifies you as a Hannah Team Member.'},
+ {glyph:'footwear',label:'Open-toe sandals in the treatment area',answer:'improve',note:'Needs improvement. Closed-toe shoes are required anywhere Pets, instruments, or fluids are handled.'},
+ {glyph:'makeup',label:'Neutral, natural makeup',answer:'ok',note:'Appropriate. Makeup is permitted when it reads as professional and understated.'},
+ {glyph:'ppe',label:'Facial jewelry that blocks a fitted mask seal',answer:'improve',note:'Needs improvement. Anything that breaks a mask seal fails the PPE compatibility standard.'},
+ {glyph:'tattoo',label:'Visible tattoo with non-offensive content',answer:'ok',note:'Appropriate. Visible tattoos are acceptable as long as the imagery and wording remain professional.'},
+ {glyph:'nails',label:'Long acrylic nails that prevent proper glove fit',answer:'improve',note:'Needs improvement. Nails must allow gloves to seat correctly and must not scratch a Pet.'}
+];
+
+function l4ClassifyIcon(glyph){
+ const svg=document.createElementNS('http://www.w3.org/2000/svg','svg');
+ svg.setAttribute('viewBox','0 0 90 90');
+ svg.setAttribute('aria-hidden','true');
+ svg.setAttribute('focusable','false');
+ const circle=document.createElementNS('http://www.w3.org/2000/svg','circle');
+ circle.setAttribute('cx','45');
+ circle.setAttribute('cy','45');
+ circle.setAttribute('r','42');
+ circle.setAttribute('class','l4-classify-icon-bg');
+ svg.appendChild(circle);
+ const path=document.createElementNS('http://www.w3.org/2000/svg','path');
+ path.setAttribute('d',L4_CLASSIFY_GLYPHS[glyph]||L4_CLASSIFY_GLYPHS.uniform);
+ path.setAttribute('class','l4-classify-icon-glyph');
+ svg.appendChild(path);
+ return svg;
+}
+
+function wireL4Classify(root){
+ root.querySelectorAll('[data-classify]').forEach(widget=>{
+  if(widget.dataset.l4ClassifyReady==='1')return;
+  widget.dataset.l4ClassifyReady='1';
+  const grid=widget.querySelector('.l4-classify-grid');
+  const status=widget.querySelector('.l4-classify-status');
+  const resetBtn=widget.querySelector('.l4-classify-reset');
+  if(!grid)return;
+  let answeredCount=0;
+  let correctCount=0;
+
+  function say(){
+   if(!status)return;
+   if(answeredCount===0){
+    status.textContent=`Classify each of the ${L4_CLASSIFY_ITEMS.length} appearance details below.`;
+    status.classList.remove('correct','wrong');
+    return;
+   }
+   const done=answeredCount===L4_CLASSIFY_ITEMS.length;
+   status.textContent=done
+    ?`${correctCount} of ${L4_CLASSIFY_ITEMS.length} classified correctly. Read the notes on any you missed.`
+    :`${answeredCount} of ${L4_CLASSIFY_ITEMS.length} classified · ${correctCount} correct.`;
+   status.classList.toggle('correct',done&&correctCount===L4_CLASSIFY_ITEMS.length);
+   status.classList.remove('wrong');
+  }
+
+  function build(){
+   grid.textContent='';
+   answeredCount=0;
+   correctCount=0;
+   shuffledFoundations(L4_CLASSIFY_ITEMS).forEach(item=>{
+    const card=document.createElement('article');
+    card.className='l4-classify-card';
+
+    const icon=document.createElement('div');
+    icon.className='l4-classify-icon';
+    icon.appendChild(l4ClassifyIcon(item.glyph));
+    card.appendChild(icon);
+
+    const label=document.createElement('p');
+    label.className='l4-classify-label';
+    label.textContent=item.label;
+    card.appendChild(label);
+
+    const buttons=document.createElement('div');
+    buttons.className='l4-classify-buttons';
+    const note=document.createElement('p');
+    note.className='l4-classify-note';
+
+    [['ok','Appropriate'],['improve','Needs improvement']].forEach(([value,text])=>{
+     const btn=document.createElement('button');
+     btn.type='button';
+     btn.className='l4-classify-choice';
+     btn.textContent=text;
+     btn.addEventListener('click',()=>{
+      if(card.classList.contains('answered'))return;
+      const right=value===item.answer;
+      card.classList.add('answered',right?'correct':'wrong');
+      Array.from(buttons.children).forEach(b=>{b.disabled=true});
+      btn.classList.add(right?'correct':'wrong');
+      note.textContent=item.note;
+      note.classList.add('shown');
+      answeredCount+=1;
+      if(right)correctCount+=1;
+      say();
+     });
+     buttons.appendChild(btn);
+    });
+
+    card.appendChild(buttons);
+    card.appendChild(note);
+    grid.appendChild(card);
+   });
+   say();
+  }
+
+  if(resetBtn)resetBtn.addEventListener('click',build);
+  build();
+ });
+}
+
 /* ================================================================
    Member Services Course 1 — "Member Service Success" widgets
    Ported from academies/member-services/course-1/app.js into the
@@ -8888,6 +9442,8 @@ function renderModuleModal(opts={}){
  wireLaboratoryProceduresWidgets(document.querySelector('#modalContent'));
  wireFoundationsSafetyWidgets(document.querySelector('#modalContent'));
  wireFoundationsWorkflowWidgets(document.querySelector('#modalContent'));
+ wireFoundationsChoiceGrids(document.querySelector('#modalContent'));
+ wireFoundationsCultureWidgets(document.querySelector('#modalContent'));
  wireMsc1Widgets(document.querySelector('#modalContent'));
  if(hasQuiz&&answeredCount===total)void renderQuizResult();
  if(opts.focusHeading)focusModuleModalHeading();
@@ -9252,7 +9808,9 @@ function askHannahAboutLesson(){
 document.querySelector('#openAskHannahL2')?.addEventListener('click',askHannahAboutLesson);
 document.querySelector('#openAskHannahL2Overview')?.addEventListener('click',askHannahAboutLesson);
 document.querySelector('#backToAcademiesL2')?.addEventListener('click',()=>openCourseHub(currentCourse.slug,currentCourse.label));
-document.querySelector('#backToMedicalAcademyFromL2Hub')?.addEventListener('click',()=>window.openMedicalAcademy());
+// Back-button click handling for #backToMedicalAcademyFromL2Hub is wired dynamically
+// per-course inside paintCourseHubHeader() (see courseAcademyContext) so it can route
+// to whichever academy owns the current course, not just Medical Academy.
 document.querySelector('#exitLevel2Case')?.addEventListener('click',()=>{activeState().tab='cases';switchView('level2');paintLesson()});
 document.querySelector('#level2ResourcesBtn')?.addEventListener('click',()=>{
  const h=activeLesson()?.content?.header||{};

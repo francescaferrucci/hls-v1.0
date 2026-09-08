@@ -145,12 +145,17 @@ async function handleRequest(req: Request): Promise<Response> {
   const threshold = Number.isFinite(Number(module.passThreshold)) ? Number(module.passThreshold) : 75;
   const passed = score >= threshold;
 
+  // attempt_number is a LESSON-level counter -- assessment_attempts_user_id_lesson_id_attempt_number_key
+  // is a unique constraint on (user_id, lesson_id, attempt_number), not per-module. It must count every
+  // prior attempt row for this (user, lesson) across ALL modules, not just rows matching this module_id,
+  // or two different modules in the same lesson both compute attempt_number=1 and the second insert hits
+  // the unique constraint (500). Which module a given attempt belongs to is tracked separately via
+  // answers.module_id on each row -- that per-module identity is untouched by this counter.
   const priorAttemptsRes = (await admin
     .from("assessment_attempts")
     .select("id")
     .eq("user_id", userId)
-    .eq("lesson_id", payload.lesson_id)
-    .contains("answers", { module_id: moduleIdStr })) as { data: { id: string }[] | null };
+    .eq("lesson_id", payload.lesson_id)) as { data: { id: string }[] | null };
   const attemptNumber = (priorAttemptsRes.data?.length ?? 0) + 1;
 
   const { data: publishedVersion } = await admin
