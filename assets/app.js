@@ -1794,10 +1794,11 @@ async function openMemberServicesAcademy(){
 window.openMemberServicesAcademy=openMemberServicesAcademy;
 window.refreshMemberServicesAcademy=renderMemberServicesAcademy;
 
-/* Foundations Academy Courses 3-6: Supabase-backed in the shared engine.
-   Buttons are static markup in index.html (see .foundations-course-open);
-   Course 1 and 2 remain untouched <a> links to their standalone bundles. */
+/* Foundations Academy Courses 1-6: Supabase-backed in the shared engine.
+   Buttons are static markup in index.html (see .foundations-course-open). */
 const foundationsCourseLabels={
+ 'the-heart-of-hannah':'Foundations: The Heart of Hannah',
+ 'understanding-the-hannah-model':'Understanding the Hannah Model',
  'one-hannah-locations-teams':'One Hannah: Locations & Teams',
  'professionalism-culture':'Professionalism & Culture',
  'safety-security':'Safety & Security',
@@ -2849,6 +2850,8 @@ async function requestSignoff(lesson,st){
    fall back to the original Medical Academy behavior (unchanged). */
 const courseAcademyContext={
  'member-service-success':{eyebrow:'Hannah Member Services Academy',backLabel:'← Member Services Academy',backAction:()=>window.openMemberServicesAcademy()},
+ 'the-heart-of-hannah':{eyebrow:'Foundations Academy',backLabel:'← Foundations Academy',backAction:()=>switchView('foundationsAcademy')},
+ 'understanding-the-hannah-model':{eyebrow:'Foundations Academy',backLabel:'← Foundations Academy',backAction:()=>switchView('foundationsAcademy')},
  'one-hannah-locations-teams':{eyebrow:'Foundations Academy',backLabel:'← Foundations Academy',backAction:()=>switchView('foundationsAcademy')},
  'professionalism-culture':{eyebrow:'Foundations Academy',backLabel:'← Foundations Academy',backAction:()=>switchView('foundationsAcademy')},
  'safety-security':{eyebrow:'Foundations Academy',backLabel:'← Foundations Academy',backAction:()=>switchView('foundationsAcademy')},

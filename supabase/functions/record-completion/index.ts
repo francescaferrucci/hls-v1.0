@@ -213,17 +213,18 @@ async function handleRequest(req: Request): Promise<Response> {
       const moduleScores = (currentDetail.moduleScores ?? {}) as Record<string, number>;
       const modulesComplete = modules.length === 0 || modules.every((m) => !!moduleProgress[String(m.id)]);
 
-      // Mirrors assets/app.js's existing "Request sign-off" gate exactly (modScores.length &&
-      // avg>=85): a lesson with zero recorded scored-module scores fails this check even if it
-      // has no scored modules at all -- that's the pre-existing client behavior, not something
-      // this redesign should loosen or tighten on its own.
+      // A lesson with no scored modules at all (e.g. a pure reading/attestation-only book like
+      // Foundations Course 1) has nothing to average, so the 85%-average gate is vacuously
+      // satisfied. Lessons that DO have scored modules still must average >=85% across the
+      // ones the learner has completed so far.
       const scoredModuleIds = modules.filter(moduleUsesScoring).map((m) => String(m.id));
       const knownScores = scoredModuleIds
         .map((id) => moduleScores[id])
         .filter((v): v is number => typeof v === "number" && !Number.isNaN(v));
       const modAvgSatisfied =
-        knownScores.length > 0 &&
-        Math.round(knownScores.reduce((a, b) => a + b, 0) / knownScores.length) >= 85;
+        scoredModuleIds.length === 0 ||
+        (knownScores.length > 0 &&
+          Math.round(knownScores.reduce((a, b) => a + b, 0) / knownScores.length) >= 85);
 
       const { data: checklistEvents } = await admin
         .from("completion_events")
