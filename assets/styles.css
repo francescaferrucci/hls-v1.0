@@ -2629,6 +2629,52 @@ dialog:has(.lp-scope){width:min(980px,calc(100% - 32px))}
  .book-page{box-shadow:none;border:none;animation:none;page-break-after:always}
 }
 
+/* ==== Random-draw assessment engine (content.assessment) ====
+   Structure/classes are ported from the legacy standalone Foundations Course 2 final
+   assessment (academies/foundations/course-2/styles.css .assess-*/.order-*/.match-*/.review-*)
+   for continuity of the learner-facing UI, restyled onto THIS engine's real tokens
+   (--navy/--orange/--green/--red/--muted/--line/--panel/--soft/--radius/--shadow) since the
+   legacy file used different --hannah-*/--title-font/--ui-font tokens that don't exist here. */
+.assess-intro{margin:0;font-size:.95rem;color:var(--muted)}
+.assess-body{display:grid;gap:14px}
+.assess-actions{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+.assess-list{display:grid;gap:14px;list-style:none;margin:0;padding:0}
+.assess-q{display:grid;gap:10px;padding:16px;border:1px solid var(--line);border-radius:var(--radius);background:var(--panel)}
+.assess-q-head{display:flex;gap:10px;align-items:baseline}
+.assess-q-number{font-weight:850;color:var(--navy)}
+.assess-q-type{font-size:10px;text-transform:uppercase;letter-spacing:.08em;color:var(--muted)}
+.assess-q-prompt{margin:0;font-size:.98rem;font-weight:700;color:var(--ink)}
+.assess-choices{display:grid;gap:8px}
+.assess-choice{text-align:left;font-size:.92rem;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:12px;padding:11px 14px}
+.assess-choice:hover{border-color:var(--blue)}
+.assess-choice.chosen{border-color:var(--blue);background:var(--soft);font-weight:750}
+.order-picked,.order-pool{display:flex;flex-wrap:wrap;gap:8px;min-height:2.4rem}
+.order-picked{padding:10px;border:2px dashed var(--blue);border-radius:12px;background:var(--soft2)}
+.order-rank{font-size:.82rem;border:1px solid var(--blue);background:var(--soft);border-radius:999px;padding:6px 12px}
+.order-step{font-size:.82rem;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:6px 12px}
+.order-step:hover{border-color:var(--blue)}
+.order-clear{font-size:.8rem;border:1px solid var(--line);background:var(--panel);color:var(--ink);border-radius:999px;padding:6px 12px;justify-self:start}
+.match-grid{display:grid;gap:8px}
+.match-row{display:grid;gap:6px}
+.match-term{font-size:.9rem;font-weight:750;color:var(--ink)}
+.match-select{font-size:.9rem;padding:9px;border:1px solid var(--line);border-radius:10px;background:var(--panel);color:var(--ink);width:100%}
+.assess-scorecard{display:grid;gap:8px;padding:16px;border-radius:var(--radius);border:1px solid var(--line)}
+.assess-scorecard.did-pass{border-color:var(--green);background:rgba(19,162,131,.08)}
+.assess-scorecard.did-fail{border-color:var(--orange);background:rgba(239,118,34,.08)}
+.assess-score{margin:0;font-size:1.3rem;font-weight:850;color:var(--navy)}
+.assess-verdict{margin:0;font-size:.92rem}
+.assess-results{display:grid;gap:14px}
+.review-list{display:grid;gap:10px;list-style:none;margin:0;padding:0}
+.review-item{display:grid;gap:6px;padding:14px;border-left:5px solid var(--line);background:var(--panel);border-radius:10px}
+.review-item.was-right{border-left-color:var(--green);background:rgba(19,162,131,.06)}
+.review-item.was-wrong{border-left-color:var(--red);background:rgba(198,83,83,.06)}
+.review-head{display:flex;gap:8px;align-items:baseline;font-size:.78rem;color:var(--muted)}
+.review-badge{font-weight:850}
+.review-prompt{margin:0;font-size:.9rem;font-weight:700;color:var(--ink)}
+.review-line{margin:0;font-size:.85rem}
+.review-why{margin:0;font-size:.85rem;font-style:italic;color:var(--muted)}
+@media (max-width:640px){.assess-q{padding:13px}}
+
 /* ==== Foundations Academy — Course 5 & 6 widget styles (added) ==== */
 /* ============================================================================
    Foundations Academy — Course 5 (Safety & Security) and Course 6

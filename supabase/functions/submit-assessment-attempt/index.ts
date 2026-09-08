@@ -1,12 +1,16 @@
-// submit-assessment-attempt (finalize-module-attempt)
+// submit-assessment-attempt (finalize-module-attempt / finalize-random-draw-attempt)
 //
-// Trusted aggregate-scoring boundary for a lesson module's quiz. The client sends only
-// { lesson_id, module_id } -- no answers, no claimed score. This function reads the
-// quiz_responses ledger (written exclusively by submit-quiz-answer as each question is
-// verified server-side) to see what this learner has actually gotten right, computes the
-// module's score itself, records an immutable assessment_attempts row, and updates the
-// module's score/progress inside lesson_progress.detail plus the lesson-level quiz_score/
-// quiz_attempts rollup. It never trusts a score, answer, or correctness flag sent by the client.
+// Trusted aggregate-scoring boundary for TWO quiz mechanisms:
+//   1. A lesson module's fixed quiz. The client sends only { lesson_id, module_id } -- no
+//      answers, no claimed score.
+//   2. (New) A lesson's random-draw assessment (lessons.content.assessment). The client sends
+//      only { lesson_id, assessment_id, attempt_number } -- again no answers, no claimed score.
+// Either path reads the quiz_responses ledger (written exclusively by submit-quiz-answer as each
+// question is verified server-side) to see what this learner has actually gotten right, computes
+// the score itself, records an immutable assessment_attempts row, and (module path only) updates
+// the module's score/progress inside lesson_progress.detail plus the lesson-level quiz_score/
+// quiz_attempts rollup. Neither path ever trusts a score, answer, or correctness flag sent by the
+// client.
 //
 // Scope: the quiz-scoring portion of a lesson's completion, plus (as of this revision) the
 // lesson's overall status/completed_at closure. Case exercises, checklist items, and
@@ -16,6 +20,10 @@
 // detail -- mirroring assets/app.js's allRequirementsMet() exactly -- so status/completed_at is
 // never left to a client-computed value. The client (assets/app.js saveProgress()) no longer
 // writes lesson_progress directly at all; it only re-reads the row to refresh local UI state.
+// The random-draw assessment path does NOT touch lesson_progress/status closure -- passing the
+// assessment is a standalone gate (surfaced to the learner and to facilitator sign-off exactly
+// like the legacy academies/foundations/course-2 static reference did) with its own
+// assessment_attempts audit trail, not one of the lesson's completion `modules[]`.
 //
 // Deploy: verify_jwt = true (learner must be authenticated). Requires SUPABASE_URL and
 // SUPABASE_SERVICE_ROLE_KEY, both provided automatically in the Edge Function runtime.
@@ -38,7 +46,17 @@ interface LessonModule {
 
 interface SubmitPayload {
   lesson_id: string;
-  module_id: number | string;
+  module_id?: number | string;
+  // Random-draw assessment addressing (mutually exclusive with module_id).
+  assessment_id?: string;
+  attempt_number?: number;
+}
+
+interface AssessmentConfig {
+  id?: string;
+  drawCount?: number;
+  passPercent?: number;
+  bank?: { id: string }[];
 }
 
 function hasAnswerKey(q: QuizQuestion | undefined): boolean {
@@ -83,13 +101,28 @@ async function handleRequest(req: Request): Promise<Response> {
   } catch {
     return new Response(JSON.stringify({ error: "Invalid JSON body" }), { status: 400 });
   }
-  if (!payload.lesson_id || payload.module_id === undefined || payload.module_id === null) {
-    return new Response(JSON.stringify({ error: "lesson_id and module_id are required" }), { status: 400 });
+  if (!payload.lesson_id) {
+    return new Response(JSON.stringify({ error: "lesson_id is required" }), { status: 400 });
   }
-  const moduleIdStr = String(payload.module_id);
 
   // Service-role client bypasses RLS -- this function IS the trusted boundary.
   const admin = createClient(supabaseUrl, serviceRoleKey);
+
+  if (payload.assessment_id !== undefined) {
+    return await handleAssessmentDrawAttempt(admin, userId, payload);
+  }
+  return await handleModuleAttempt(admin, userId, payload);
+}
+
+async function handleModuleAttempt(
+  admin: ReturnType<typeof createClient>,
+  userId: string,
+  payload: SubmitPayload,
+): Promise<Response> {
+  if (payload.module_id === undefined || payload.module_id === null) {
+    return new Response(JSON.stringify({ error: "lesson_id and module_id are required" }), { status: 400 });
+  }
+  const moduleIdStr = String(payload.module_id);
 
   const { data: lesson, error: lessonErr } = await admin
     .from("lessons")
@@ -129,7 +162,7 @@ async function handleRequest(req: Request): Promise<Response> {
     );
   }
 
-  const answeredIndexes = new Set((responses ?? []).map((r) => r.question_index));
+  const answeredIndexes = new Set((responses ?? []).map((r: { question_index: number }) => r.question_index));
   const allAnswered = totalQuestions > 0 && Array.from({ length: totalQuestions }, (_, i) => i).every((i) =>
     answeredIndexes.has(i)
   );
@@ -254,6 +287,161 @@ async function handleRequest(req: Request): Promise<Response> {
       total_questions: totalQuestions,
       status: nextStatus,
       completed_at: nextCompletedAt,
+    }),
+    { headers: { "Content-Type": "application/json" } },
+  );
+}
+
+// Finalizes one random-draw assessment attempt (lessons.content.assessment). Scores ONLY the
+// drawn subset persisted in assessment_draws for this attempt_number -- never the full bank --
+// against the quiz_responses ledger (assessment_id + question_id + attempt_number addressing),
+// applies passPercent (falling back to 90 if unset, matching the product requirement), and
+// records an assessment_attempts row using the EXACT SAME attempt_number convention already
+// fixed for the module path above: a single counter scoped to (user_id, lesson_id) across BOTH
+// mechanisms, since both write into the same assessment_attempts table and share its
+// (user_id, lesson_id, attempt_number) unique constraint. This intentionally interleaves with
+// module-quiz attempt numbers for the same lesson -- e.g. a lesson with both a scored module and
+// a random-draw assessment produces one shared, strictly increasing attempt_number sequence,
+// exactly like two different modules already share one sequence today.
+//
+// Does NOT touch lesson_progress -- passing the assessment is surfaced to the learner and to
+// facilitator sign-off via its own audit trail (assessment_attempts rows with
+// answers.assessment_id set), not via the modules[] completion gate that
+// handleModuleAttempt/allRequirementsMet closes over.
+async function handleAssessmentDrawAttempt(
+  admin: ReturnType<typeof createClient>,
+  userId: string,
+  payload: SubmitPayload,
+): Promise<Response> {
+  if (!payload.assessment_id || !Number.isInteger(payload.attempt_number) || (payload.attempt_number as number) < 1) {
+    return new Response(
+      JSON.stringify({ error: "lesson_id, assessment_id and attempt_number are required" }),
+      { status: 400 },
+    );
+  }
+  const attemptNumberForDraw = payload.attempt_number as number;
+
+  const { data: lesson, error: lessonErr } = await admin
+    .from("lessons")
+    .select("id, course_id, content")
+    .eq("id", payload.lesson_id)
+    .single();
+  if (lessonErr || !lesson) {
+    return new Response(JSON.stringify({ error: "Lesson not found" }), { status: 404 });
+  }
+
+  const assessment: AssessmentConfig | undefined = lesson.content?.assessment;
+  if (!assessment || !Array.isArray(assessment.bank) || assessment.bank.length === 0) {
+    return new Response(JSON.stringify({ error: "This lesson has no random-draw assessment" }), { status: 404 });
+  }
+  const passPercent = Number.isFinite(Number(assessment.passPercent)) ? Number(assessment.passPercent) : 90;
+
+  const { data: draw, error: drawErr } = await admin
+    .from("assessment_draws")
+    .select("id, question_ids, submitted")
+    .eq("user_id", userId)
+    .eq("lesson_id", payload.lesson_id)
+    .eq("assessment_id", payload.assessment_id)
+    .eq("attempt_number", attemptNumberForDraw)
+    .maybeSingle();
+  if (drawErr || !draw) {
+    return new Response(JSON.stringify({ error: "No matching assessment draw for this attempt" }), { status: 404 });
+  }
+  if (draw.submitted) {
+    return new Response(JSON.stringify({ error: "This attempt has already been submitted" }), { status: 409 });
+  }
+
+  // Score ONLY the drawn subset (drawnIds), never the full bank -- a learner is only ever
+  // responsible for their own randomly assigned questionCount-sized draw.
+  const drawnIds: string[] = Array.isArray(draw.question_ids) ? draw.question_ids : [];
+  const totalQuestions = drawnIds.length;
+
+  const { data: responses, error: responsesErr } = await admin
+    .from("quiz_responses")
+    .select("question_id, is_correct")
+    .eq("user_id", userId)
+    .eq("lesson_id", payload.lesson_id)
+    .eq("assessment_id", payload.assessment_id)
+    .eq("attempt_number", attemptNumberForDraw);
+  if (responsesErr) {
+    return new Response(
+      JSON.stringify({ error: "Failed to read quiz response ledger", detail: responsesErr.message }),
+      { status: 500 },
+    );
+  }
+
+  const answeredIds = new Set((responses ?? []).map((r: { question_id: string }) => r.question_id));
+  const allAnswered = totalQuestions > 0 && drawnIds.every((id) => answeredIds.has(id));
+  if (!allAnswered) {
+    return new Response(
+      JSON.stringify({ error: "Not all questions in this attempt have been answered yet" }),
+      { status: 409 },
+    );
+  }
+
+  const correctCount = (responses ?? []).filter((r: { is_correct: boolean }) => r.is_correct).length;
+  const score = totalQuestions > 0 ? Math.round((correctCount / totalQuestions) * 100) : 0;
+  const passed = score >= passPercent;
+
+  // Same shared-sequence attempt_number convention as handleModuleAttempt above: count every
+  // prior assessment_attempts row for this (user_id, lesson_id), across both mechanisms.
+  const priorAttemptsRes = (await admin
+    .from("assessment_attempts")
+    .select("id")
+    .eq("user_id", userId)
+    .eq("lesson_id", payload.lesson_id)) as { data: { id: string }[] | null };
+  const attemptNumber = (priorAttemptsRes.data?.length ?? 0) + 1;
+
+  const { data: publishedVersion } = await admin
+    .from("course_versions")
+    .select("id")
+    .eq("course_id", lesson.course_id)
+    .eq("status", "published")
+    .order("version_number", { ascending: false })
+    .limit(1)
+    .maybeSingle();
+
+  const { error: attemptErr } = await admin.from("assessment_attempts").insert({
+    user_id: userId,
+    lesson_id: payload.lesson_id,
+    course_version_id: publishedVersion?.id ?? null,
+    attempt_number: attemptNumber,
+    answers: {
+      assessment_id: payload.assessment_id,
+      draw_attempt_number: attemptNumberForDraw,
+      question_count: totalQuestions,
+      correct_count: correctCount,
+    },
+    score,
+    max_score: 100,
+    passed,
+    submitted_at: new Date().toISOString(),
+    scoring_source: "server",
+  });
+  if (attemptErr) {
+    return new Response(JSON.stringify({ error: "Failed to record attempt", detail: attemptErr.message }), {
+      status: 500,
+    });
+  }
+
+  // Mark this draw submitted so it can never be re-scored or re-answered -- a retake goes
+  // through start-assessment-draw again, which rolls a brand-new attempt_number/draw.
+  const { error: sealErr } = await admin
+    .from("assessment_draws")
+    .update({ submitted: true })
+    .eq("id", draw.id);
+  if (sealErr) {
+    console.error("assessment_draws seal failed", sealErr);
+  }
+
+  return new Response(
+    JSON.stringify({
+      score,
+      threshold: passPercent,
+      passed,
+      attempt_number: attemptNumber,
+      correct_count: correctCount,
+      total_questions: totalQuestions,
     }),
     { headers: { "Content-Type": "application/json" } },
   );

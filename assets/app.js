@@ -2502,7 +2502,7 @@ async function fetchBundledFallbackCourseLessons(slug){
 }
 
 function stateFor(slug){
- if(!lessonStates[slug])lessonStates[slug]={tab:'overview',moduleProgress:{},moduleScores:{},caseId:null,caseStep:0,casesCompleted:[],caseDecisions:{},checklist:{},attested:false,signoff:null,progressRow:null,loaded:false};
+ if(!lessonStates[slug])lessonStates[slug]={tab:'overview',moduleProgress:{},moduleScores:{},caseId:null,caseStep:0,casesCompleted:[],caseDecisions:{},checklist:{},attested:false,signoff:null,progressRow:null,loaded:false,assessment:null};
  return lessonStates[slug];
 }
 function activeLesson(){return lessonCache[activeSlug]}
@@ -2935,11 +2935,15 @@ function lessonTabVisible(c,tab){
  if(tab==='curriculum')return !isBookLesson(c);
  if(tab==='skillslab')return c.stations.length>0||c.checklistItems.length>0||hasText(c.skillsLab);
  if(tab==='certification')return c.certRows.length>0||hasText(c.certification);
+ /* Random-draw assessment (content.assessment) -- separate from the fixed per-module quizzes,
+    so it gets its own tab rather than being folded into Curriculum. */
+ if(tab==='assessment')return isAssessmentLesson(c);
  return true;
 }
 function hasText(o){return !!o&&Object.values(o).some(v=>typeof v==='string'&&v.trim())}
 function isBookLesson(c){return !!(c&&c.book&&Array.isArray(c.book.pages)&&c.book.pages.length>0)}
 function bookHasOathPage(c){return isBookLesson(c)&&c.book.pages.some(p=>p&&p.kind==='oath')}
+function isAssessmentLesson(c){return !!(c&&c.assessment&&Array.isArray(c.assessment.bank)&&c.assessment.bank.length>0)}
 /* Book reader UI prefs (current page, bookmark, font scale) are a per-device reading
    convenience, not a compliance record -- kept in localStorage only, same as the legacy
    standalone book pages did. Real completion (finished reading / signed oath) is written
@@ -3052,6 +3056,10 @@ function paintLesson(){
    <p class="safety-note" style="margin-top:14px"><strong>${cert.nextTitle||'What comes next in Patient Assessment'}</strong><span>${cert.next||''}</span></p>
   </section>`;
  }
+ if(st.tab==='assessment'){
+  host.innerHTML=renderAssessmentTab(lesson,c,st);
+  if(!st.assessment)loadAssessmentDraw(lesson);
+ }
  wireLessonPlayer();
 }
 
@@ -3159,9 +3167,225 @@ function wireBookReader(lesson,c,st){
   paintLesson();
  });
 }
+/* ---- Random-draw assessment module type (content.assessment) ----
+   content.assessment = { id?, drawCount, passPercent, bank: [ { id, type, module?, prompt,
+     options?/answer? (mc|truefalse|scenario), sequence? (ordering), pairs? (matching),
+     explanation? } ] } -- ported UX from the legacy standalone Foundations Course 2 final
+   assessment (academies/foundations/course-2/app.js buildAttempt/questionMarkup/resultsMarkup),
+   but the client here holds NO answer keys and computes NO score itself. The full bank +
+   answer keys never reach the browser for a DB-backed lesson (see redact_lesson_content --
+   bank[] arrives with hasKey/itemCount/terms+definitions only, answer/sequence/pairs stripped).
+   The server (start-assessment-draw) rolls a random drawCount-question subset per attempt,
+   returns display-only fields, and submit-quiz-answer / submit-assessment-attempt score
+   everything -- st.assessment below is transient render state only, never a source of truth
+   and never written to lesson_progress. */
+function assessmentConfig(c){return c&&c.assessment?c.assessment:{drawCount:30,passPercent:90,bank:[]}}
+async function loadAssessmentDraw(lesson){
+ const st=stateFor(lesson.slug);
+ if(st.assessment&&st.assessment.loading)return;
+ /* The random-draw assessment is a governed, server-scored mechanism (assessment_draws +
+    quiz_responses + assessment_attempts) that only exists for real Supabase-backed lessons --
+    bundled-fallback and local-only lessons (used when Supabase is unreachable or a lesson has
+    no published row yet) have no such server-side row to draw from. */
+ if(isBundledFallbackLesson(lesson)||isLocalOnlyLesson(lesson)){
+  st.assessment={loading:false,error:"The final assessment requires a connection to Hannah's servers. Check your connection and try again.",draw:null,answers:{},submitting:false,result:null};
+  if(activeState()===st)paintLesson();
+  return;
+ }
+ st.assessment={loading:true,error:null,draw:null,answers:{},submitting:false,result:null};
+ try{
+  const {data,error}=await sb.functions.invoke('start-assessment-draw',{body:{lesson_id:lesson.id}});
+  if(error)throw error;
+  st.assessment={loading:false,error:null,draw:data,answers:Object.fromEntries(Object.entries(data.answered||{}).map(([qid,a])=>[qid,a.selected])),submitting:false,result:null};
+ }catch(error){
+  const message=await extractFunctionErrorMessage(error,'Could not load the assessment — check your connection and try again.');
+  st.assessment={loading:false,error:message,draw:null,answers:{},submitting:false,result:null};
+ }
+ if(activeState()===st)paintLesson();
+}
+const ASSESS_TYPE_LABEL={mc:'Multiple choice',truefalse:'True or false',scenario:'Scenario',ordering:'Put in order',matching:'Matching'};
+function assessAnsweredCount(draw,answers){
+ return draw.questions.filter(q=>{
+  const a=answers[q.id];
+  if(a==null)return false;
+  if(q.type==='ordering')return Array.isArray(a)&&a.length===(q.steps||[]).length;
+  if(q.type==='matching')return (q.terms||[]).every(term=>a&&a[term]);
+  return typeof a==='string'&&a.length>0;
+ }).length;
+}
+function assessQuestionMarkup(q,index,answers){
+ const answer=answers[q.id];
+ const head=`<p class="assess-q-head"><span class="assess-q-number">Question ${index+1}</span><span class="assess-q-type">${escapeHtml(ASSESS_TYPE_LABEL[q.type]||q.type)}</span></p><p class="assess-q-prompt">${escapeHtml(q.prompt||'')}</p>`;
+ if(q.type==='ordering'){
+  const picked=Array.isArray(answer)?answer:[];
+  const pool=(q.steps||[]).filter(step=>!picked.includes(step)).map(step=>`<button type="button" class="order-step" data-step="${escapeHtml(step)}">${escapeHtml(step)}</button>`).join('');
+  const chosen=picked.map((step,pos)=>`<li><span class="order-rank">${pos+1}</span>${escapeHtml(step)}</li>`).join('');
+  return `<li class="assess-q" data-qid="${escapeHtml(q.id)}">${head}<ol class="order-picked">${chosen}</ol><div class="order-pool">${pool}</div><button type="button" class="secondary order-clear">Clear order</button></li>`;
+ }
+ if(q.type==='matching'){
+  const rows=(q.terms||[]).map(term=>{
+   const selected=answer?answer[term]:'';
+   const options=(q.choices||[]).map(choice=>`<option value="${escapeHtml(choice)}"${choice===selected?' selected':''}>${escapeHtml(choice)}</option>`).join('');
+   return `<label class="match-row"><span class="match-term">${escapeHtml(term)}</span><select class="match-select" data-term="${escapeHtml(term)}"><option value="">Choose…</option>${options}</select></label>`;
+  }).join('');
+  return `<li class="assess-q" data-qid="${escapeHtml(q.id)}">${head}<div class="match-grid">${rows}</div></li>`;
+ }
+ const choices=(q.opts||[]).map(opt=>`<button type="button" class="assess-choice${opt===answer?' chosen':''}" data-value="${escapeHtml(opt)}">${escapeHtml(opt)}</button>`).join('');
+ return `<li class="assess-q" data-qid="${escapeHtml(q.id)}">${head}<div class="assess-choices">${choices}</div></li>`;
+}
+function assessAnswerLabel(type,answer,terms){
+ if(answer==null)return 'No answer given';
+ if(type==='ordering')return Array.isArray(answer)&&answer.length?answer.join(' → '):'No answer given';
+ if(type==='matching')return (terms||[]).map(term=>`${term} → ${(answer&&answer[term])||'—'}`).join('; ');
+ return answer;
+}
+function assessCorrectLabel(type,correctAnswer){
+ if(type==='ordering')return Array.isArray(correctAnswer)?correctAnswer.join(' → '):'';
+ if(type==='matching')return correctAnswer&&typeof correctAnswer==='object'?Object.entries(correctAnswer).map(([term,def])=>`${term} → ${def}`).join('; '):'';
+ return correctAnswer;
+}
+function renderAssessmentTab(lesson,c,st){
+ const cfg=assessmentConfig(c);
+ const state=st.assessment;
+ if(!state||state.loading){
+  return `<section class="panel"><span class="eyebrow">Final assessment</span><h2>Loading your assessment…</h2><p class="assess-intro">Preparing a ${cfg.drawCount||30}-question draw from the question bank.</p></section>`;
+ }
+ if(state.error){
+  return `<section class="panel"><span class="eyebrow">Final assessment</span><h2>Could not load the assessment</h2><p class="assess-intro">${escapeHtml(state.error)}</p><button class="primary" id="assessRetryLoad">Try again</button></section>`;
+ }
+ const draw=state.draw;
+ const total=draw.questions.length;
+ if(state.result){
+  const r=state.result;
+  const rows=draw.questions.map((q,index)=>{
+   const answer=state.answers[q.id];
+   const detail=state.resultDetail&&state.resultDetail[q.id];
+   const right=!!(detail&&detail.correct);
+   const terms=q.terms;
+   return `<li class="review-item ${right?'was-right':'was-wrong'}"><p class="review-head"><span class="review-badge">${right?'✓':'✗'}</span> Question ${index+1} · ${escapeHtml(ASSESS_TYPE_LABEL[q.type]||q.type)}</p><p class="review-prompt">${escapeHtml(q.prompt||'')}</p><p class="review-line"><strong>Your answer:</strong> ${escapeHtml(String(assessAnswerLabel(q.type,answer,terms)))}</p>${detail&&detail.correct_answer!==undefined?`<p class="review-line"><strong>Correct answer:</strong> ${escapeHtml(String(assessCorrectLabel(q.type,detail.correct_answer)))}</p>`:''}${detail&&detail.explanation?`<p class="review-why">${escapeHtml(detail.explanation)}</p>`:''}</li>`;
+  }).join('');
+  return `<section class="panel"><span class="eyebrow">Final assessment</span><h2>Attempt ${r.attempt_number} result</h2>
+   <div class="assess-scorecard ${r.passed?'did-pass':'did-fail'}"><p class="assess-score">${r.correct_count} of ${r.total_questions} correct · ${r.score}%</p><p class="assess-verdict">${r.passed?`Passed — you met the ${r.threshold}% standard. Take this result to your facilitator for sign-off.`:`Not yet at ${r.threshold}%. Review the explanations below, then retake the assessment when you are ready.`}</p></div>
+   <div class="assess-results"><ol class="review-list">${rows}</ol></div>
+   <div class="assess-actions"><button class="primary" id="assessRetake">Retake assessment</button></div>
+  </section>`;
+ }
+ const answeredCount=assessAnsweredCount(draw,state.answers);
+ return `<section class="panel">
+  <span class="eyebrow">Final assessment</span><h2>Attempt ${draw.attempt_number} — ${draw.draw_count} questions</h2>
+  <p class="assess-intro">Passing score: ${draw.pass_percent}%. Question types: multiple choice, true or false, scenario, ordering and matching. You may retake as many times as needed.</p>
+  <p class="assess-intro" id="assessProgress">${answeredCount} of ${total} answered</p>
+  <div class="assess-body"><ol class="assess-list">${draw.questions.map((q,index)=>assessQuestionMarkup(q,index,state.answers)).join('')}</ol></div>
+  <div class="assess-actions"><button class="primary" id="assessSubmit" ${state.submitting?'disabled':''}>${state.submitting?'Submitting…':'Submit assessment'}</button></div>
+ </section>`;
+}
+async function checkAssessmentAnswerRemotely(lessonId,assessmentId,questionId,attemptNumber,response){
+ const {data,error}=await sb.functions.invoke('submit-quiz-answer',{
+  body:{lesson_id:lessonId,assessment_id:assessmentId,question_id:questionId,attempt_number:attemptNumber,response}
+ });
+ if(error)throw error;
+ return data;
+}
+async function finalizeAssessmentAttemptRemotely(lessonId,assessmentId,attemptNumber){
+ const {data,error}=await sb.functions.invoke('submit-assessment-attempt',{
+  body:{lesson_id:lessonId,assessment_id:assessmentId,attempt_number:attemptNumber}
+ });
+ if(error)throw error;
+ return data;
+}
+function wireAssessmentTab(lesson,c,st){
+ if(!isAssessmentLesson(c))return;
+ const state=st.assessment;
+ const host=document.querySelector('#level2Content');
+ if(!host)return;
+ document.querySelector('#assessRetryLoad')?.addEventListener('click',()=>{st.assessment=null;paintLesson()});
+ document.querySelector('#assessRetake')?.addEventListener('click',()=>{st.assessment=null;paintLesson()});
+ if(!state||state.loading||state.error||state.result)return;
+ const draw=state.draw;
+ host.querySelectorAll('.assess-q').forEach(item=>{
+  const qid=item.dataset.qid;
+  const q=draw.questions.find(x=>x.id===qid);
+  if(!q)return;
+  item.querySelectorAll('.assess-choice').forEach(choice=>choice.addEventListener('click',async()=>{
+   state.answers[qid]=choice.dataset.value;
+   item.querySelectorAll('.assess-choice').forEach(other=>other.classList.remove('chosen'));
+   choice.classList.add('chosen');
+   await saveAssessmentAnswer(lesson,st,qid,choice.dataset.value);
+  }));
+  item.querySelectorAll('.match-select').forEach(select=>select.addEventListener('change',async()=>{
+   const current=state.answers[qid]&&typeof state.answers[qid]==='object'?state.answers[qid]:{};
+   if(select.value)current[select.dataset.term]=select.value;
+   else delete current[select.dataset.term];
+   state.answers[qid]=current;
+   await saveAssessmentAnswer(lesson,st,qid,current);
+  }));
+  item.querySelectorAll('.order-step').forEach(step=>step.addEventListener('click',async()=>{
+   const current=Array.isArray(state.answers[qid])?state.answers[qid]:[];
+   if(current.includes(step.dataset.step))return;
+   current.push(step.dataset.step);
+   state.answers[qid]=current;
+   const complete=current.length===(q.steps||[]).length;
+   repaintAssessmentQuestion(item,q,draw.questions.indexOf(q),state);
+   if(complete)await saveAssessmentAnswer(lesson,st,qid,current);
+  }));
+  item.querySelector('.order-clear')?.addEventListener('click',()=>{
+   state.answers[qid]=[];
+   repaintAssessmentQuestion(item,q,draw.questions.indexOf(q),state);
+  });
+ });
+ document.querySelector('#assessSubmit')?.addEventListener('click',async()=>{
+  const total=draw.questions.length;
+  const unanswered=total-assessAnsweredCount(draw,state.answers);
+  if(unanswered>0&&!window.confirm(`${unanswered} question${unanswered===1?' is':'s are'} still unanswered. Submit anyway?`))return;
+  const btn=document.querySelector('#assessSubmit');
+  state.submitting=true;if(btn){btn.disabled=true;btn.textContent='Submitting…'}
+  try{
+   const detail={};
+   for(const q of draw.questions){
+    const answer=state.answers[q.id];
+    if(answer==null||(Array.isArray(answer)&&answer.length===0))continue;
+    try{
+     detail[q.id]=await checkAssessmentAnswerRemotely(lesson.id,draw.assessment_id,q.id,draw.attempt_number,answer);
+    }catch(e){/* leave this question unscored client-side -- the server rejects an incomplete
+                 finalize below and the learner can retry answering it */}
+   }
+   const result=await finalizeAssessmentAttemptRemotely(lesson.id,draw.assessment_id,draw.attempt_number);
+   state.resultDetail=detail;
+   state.result=result;
+   state.submitting=false;
+   toast(result.passed?'Assessment passed':'Assessment submitted');
+  }catch(error){
+   state.submitting=false;
+   toast(error.message||'Could not submit the assessment — check your connection and try again.');
+  }
+  paintLesson();
+ });
+}
+function repaintAssessmentQuestion(item,q,index,state){
+ const replacement=document.createElement('div');
+ replacement.innerHTML=assessQuestionMarkup(q,index,state.answers);
+ const fresh=replacement.firstElementChild;
+ item.replaceWith(fresh);
+ const lesson=activeLesson(),st=activeState();
+ wireAssessmentTab(lesson,lesson.content,st);
+ const progress=document.querySelector('#assessProgress');
+ if(progress){const draw=state.draw;progress.textContent=`${assessAnsweredCount(draw,state.answers)} of ${draw.questions.length} answered`}
+}
+async function saveAssessmentAnswer(lesson,st,questionId,response){
+ const state=st.assessment;
+ const draw=state.draw;
+ const progress=document.querySelector('#assessProgress');
+ if(progress)progress.textContent=`${assessAnsweredCount(draw,state.answers)} of ${draw.questions.length} answered`;
+ try{
+  await checkAssessmentAnswerRemotely(lesson.id,draw.assessment_id,questionId,draw.attempt_number,response);
+ }catch(error){
+  toast(error.message||'Could not save this answer — check your connection and try again.');
+ }
+}
 function wireLessonPlayer(){
  const lesson=activeLesson(),st=activeState(),c=lesson?.content;
  if(c)wireBookReader(lesson,c,st);
+ if(c)wireAssessmentTab(lesson,c,st);
  document.querySelectorAll('.l2-jump').forEach(b=>b.onclick=()=>{st.tab=b.dataset.tab;paintLesson()});
  document.querySelectorAll('.l2-open-module').forEach(b=>b.onclick=()=>openLessonModule(+b.dataset.module));
  document.querySelectorAll('.l2-open-case').forEach(b=>b.onclick=()=>openLessonCase(+b.dataset.case));
