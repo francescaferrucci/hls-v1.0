@@ -3110,6 +3110,7 @@ function renderBookReader(lesson,c,st){
  const isOath=kind==='oath';
  const isWidget=kind==='widget';
  const isGraduation=kind==='graduation';
+ const isSignoffRequest=kind==='signoff-request';
  return `<div class="book-reader" style="--book-font-scale:${fontScale}">
   <div class="book-reader-toolbar">
    <div class="book-reader-progress"><span>Page ${idx+1} of ${pages.length}</span><div class="progress"><span style="width:${progressPct}%"></span></div></div>
@@ -3132,6 +3133,7 @@ function renderBookReader(lesson,c,st){
    ${isWidget?renderBookWidget(lesson,page):''}
    ${isGraduation?'<div class="confetti-stage" aria-hidden="true"></div>':''}
    ${isOath?renderBookOathBlock(st,page):''}
+   ${isSignoffRequest?renderBookSignoffBlock(lesson,st,page):''}
   </article>
   <div class="book-reader-nav">
    <button class="secondary book-prev" type="button" ${isFirst?'disabled':''}>← Previous page</button>
@@ -3243,6 +3245,36 @@ function fireBookConfetti(){
  }
  stage.appendChild(frag);
  setTimeout(()=>{stage.innerHTML=''},6500);
+}
+
+/* Facilitator sign-off request pages (kind:'signoff-request', page.checklist:[{id,label}]) --
+   ported from the legacy standalone Foundations Course 2 "Facilitator Sign-Off" page, but
+   upgraded from a fake local-only confirm button to the same governed sign_offs-table
+   workflow every other competency-passport lesson already uses (requestSignoff(lesson,st) +
+   st.signoff, reviewed by a manager through the existing decide-sign-off edge function).
+   The checklist itself stays local-only (loadBookPrefs prefs.checklists[page.id], same as
+   activity pages) since it's the facilitator's own live verification checklist, not a graded
+   record -- the governed step is the sign-off *request* itself. */
+function renderBookSignoffBlock(lesson,st,page){
+ const prefs=loadBookPrefs(lesson.slug);
+ const checked=(prefs.checklists&&prefs.checklists[page.id])||{};
+ const items=page.checklist||[];
+ const doneCount=items.filter(it=>checked[it.id]).length;
+ const allChecked=items.length>0&&doneCount===items.length;
+ const status=st.signoff?.status;
+ const locked=status==='pending'||status==='approved';
+ const statusLine=status==='approved'?'<p class="signoff-status-line is-approved"><strong>Approved ✓</strong> A facilitator has signed off on this lesson.</p>'
+  :status==='pending'?'<p class="signoff-status-line is-pending">Sign-off requested — awaiting facilitator approval.</p>'
+  :status==='rejected'?'<p class="signoff-status-line is-rejected">Sign-off request was not approved. Review with your facilitator, then request again.</p>'
+  :'';
+ const btnLabel=status==='pending'?'Request pending…':status==='approved'?'Approved ✓':'Request Facilitator Sign-Off';
+ return `<div class="book-signoff-block" data-signoff-page="${escapeHtml(page.id)}">
+  <div class="challenge-list" data-checklist-page="${escapeHtml(page.id)}">${items.map(it=>`<label><input type="checkbox" data-checklist-item="${escapeHtml(it.id)}" ${checked[it.id]?'checked':''} ${locked?'disabled':''}><span>${escapeHtml(it.label)}</span></label>`).join('')}</div>
+  <div class="challenge-progress"><span>${doneCount} of ${items.length} complete</span><progress max="${items.length}" value="${doneCount}"></progress></div>
+  ${statusLine}
+  <button class="primary" id="bookSignoffRequest" type="button" ${(!allChecked||locked)?'disabled':''}>${btnLabel}</button>
+  ${!allChecked&&!status?'<p class="small-note">Check every item above before requesting facilitator sign-off.</p>':''}
+ </div>`;
 }
 
 /* ---- Book widget page kind (kind:'widget') -- formative/practice interactions ----
@@ -3498,6 +3530,7 @@ function wireBookReader(lesson,c,st){
  document.querySelectorAll('[data-goto-page]').forEach(b=>b.addEventListener('click',()=>go(+b.dataset.gotoPage)));
  if(page.kind==='reflection')wireBookReflection(slug,page);
  if(page.kind==='activity'&&page.checklist)wireBookChecklist(slug,page);
+ if(page.kind==='signoff-request'&&page.checklist)wireBookChecklist(slug,page);
  if(page.kind==='widget')wireBookWidget(lesson,page);
  if(page.kind==='graduation')fireBookConfetti();
  document.querySelector('.book-finish')?.addEventListener('click',async e=>{
@@ -3536,6 +3569,18 @@ function wireBookReader(lesson,c,st){
    btn.disabled=false;btn.textContent='Sign the oath';
    return;
   }
+  paintLesson();
+ });
+ document.querySelector('#bookSignoffRequest')?.addEventListener('click',async()=>{
+  const btn=document.querySelector('#bookSignoffRequest');btn.disabled=true;btn.textContent='Submitting…';
+  if(isBundledFallbackLesson(lesson)||isLocalOnlyLesson(lesson)){
+   toast('Sign-off requests are unavailable while live lesson data is offline');
+   btn.disabled=false;btn.textContent='Request Facilitator Sign-Off';
+   return;
+  }
+  const row=await requestSignoff(lesson,st);
+  if(!row){btn.disabled=false;btn.textContent='Request Facilitator Sign-Off';return}
+  toast('Sign-off requested');
   paintLesson();
  });
 }
