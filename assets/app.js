@@ -1,4 +1,16 @@
 
+/* One-time progress reset (Dec 2026 tester round): clears progress that older
+   lessons saved in this browser so every course starts at 0%. Runs once per
+   browser; sign-in tokens and other site settings are untouched. */
+(()=>{try{
+ const MARK='hlsProgressReset',VER='2026-12-10';
+ if(localStorage.getItem(MARK)===VER)return;
+ const doomed=[];
+ for(let i=0;i<localStorage.length;i++){const k=localStorage.key(i);if(k&&/^(hls|hannahLevel)/.test(k)&&k!==MARK)doomed.push(k)}
+ doomed.forEach(k=>localStorage.removeItem(k));
+ localStorage.setItem(MARK,VER);
+}catch(e){/* storage unavailable */}})();
+
 const state = {
  role: "General Manager",
  location: "Portland Market",
@@ -6,31 +18,31 @@ const state = {
  managerTab: "team",
  competencyFilter: "all",
  savedCourses: new Set(),
- completedCourses: new Set(["Hannah Foundations"]),
+ completedCourses: new Set(),
  currentSim: null,
  simStep: 0,
  simScore: 0
 };
 
 const roleProfiles = {
- "General Manager": {manager:true,admin:true,readiness:84,continue:"Leadership Academy: Performance Management",progress:64},
- "Pet Nurse": {manager:false,admin:false,readiness:81,continue:"Medical Academy: Patient Assessment",progress:58},
- "DVM / Practitioner": {manager:false,admin:false,readiness:88,continue:"Diagnostic Testing Protocols",progress:73},
+ "General Manager": {manager:true,admin:true,readiness:0,continue:"Leadership Academy: Performance Management",progress:0},
+ "Pet Nurse": {manager:false,admin:false,readiness:0,continue:"Medical Academy: Patient Assessment",progress:0},
+ "DVM / Practitioner": {manager:false,admin:false,readiness:0,continue:"Diagnostic Testing Protocols",progress:0},
  // Member Service Success is now a real Supabase-backed lesson in the shared
  // engine; this row keeps the prototype dashboard's placeholder percentage,
  // same as other academies in this legacy section without a dedicated view.
- "Service Coordinator": {manager:false,admin:false,readiness:86,continue:"Member Service Success",progress:0},
- "Membership Coordinator": {manager:false,admin:false,readiness:83,continue:"Membership Enrollment Accuracy",progress:49},
- "Member Advocate": {manager:false,admin:false,readiness:85,continue:"Medical Records Request Process",progress:78}
+ "Service Coordinator": {manager:false,admin:false,readiness:0,continue:"Member Service Success",progress:0},
+ "Membership Coordinator": {manager:false,admin:false,readiness:0,continue:"Membership Enrollment Accuracy",progress:0},
+ "Member Advocate": {manager:false,admin:false,readiness:0,continue:"Medical Records Request Process",progress:0}
 };
 
 const academies = [
- {id:"foundations",title:"Foundations Academy",track:"foundation",group:"Operations",icon:"H",progress:100,description:"Hannah culture, service philosophy, safety, compliance, and core expectations."},
- {id:"medical",title:"Medical Academy",track:"clinical",group:"Clinical",icon:"＋",progress:72,description:"Patient assessment, diagnostics, treatment workflows, and clinical communication."},
+ {id:"foundations",title:"Foundations Academy",track:"foundation",group:"Operations",icon:"H",progress:0,description:"Hannah culture, service philosophy, safety, compliance, and core expectations."},
+ {id:"medical",title:"Medical Academy",track:"clinical",group:"Clinical",icon:"＋",progress:0,description:"Patient assessment, diagnostics, treatment workflows, and clinical communication."},
  {id:"client",title:"Member Services Academy",track:"client",group:"Member Services",icon:"☎",progress:0,description:"Service Coordinator, Membership Coordinator, and Member Advocate pathways. Course 1, Member Service Success, is live in the Hannah Learning System."},
- {id:"leadership",title:"Leadership Academy",track:"leadership",group:"Leadership",icon:"★",progress:48,description:"Coaching, accountability, performance, team membersing, and operational leadership."},
- {id:"operations",title:"Operations Academy",track:"operations",group:"Operations",icon:"⚙",progress:56,description:"Billing, records, scheduling, inventory, systems, and quality processes."},
- {id:"ce",title:"Continuing Education",track:"ce",group:"Clinical",icon:"↗",progress:31,description:"Advanced professional growth and role-specific continuing education."}
+ {id:"leadership",title:"Leadership Academy",track:"leadership",group:"Leadership",icon:"★",progress:0,description:"Coaching, accountability, performance, team membersing, and operational leadership."},
+ {id:"operations",title:"Operations Academy",track:"operations",group:"Operations",icon:"⚙",progress:0,description:"Billing, records, scheduling, inventory, systems, and quality processes."},
+ {id:"ce",title:"Continuing Education",track:"ce",group:"Clinical",icon:"↗",progress:0,description:"Advanced professional growth and role-specific continuing education."}
 ];
 
 function localCoursePercent(ns){
@@ -52,13 +64,13 @@ function liveCourseForRole(role){
 const courses = [
  {title:"Member Service Success",academy:"Member Services Academy",role:"Member Services",progress:0,status:"assigned",duration:"55 min",due:"Assigned",track:"client"},
  {title:"Phone Answering Expectations",academy:"Member Services Academy",role:"Service Coordinator",progress:0,status:"assigned",duration:"12 min",due:"Jul 29",track:"client"},
- {title:"Diagnostic Testing Protocol",academy:"Medical Academy",role:"DVM / Practitioner",progress:42,status:"progress",duration:"18 min",due:"Jul 31",track:"clinical"},
- {title:"Nose-to-Tail Exam",academy:"Medical Academy",role:"Pet Nurse",progress:58,status:"progress",duration:"24 min",due:"Aug 3",track:"clinical"},
- {title:"Medical Records Request Process",academy:"Operations Academy",role:"Member Advocate",progress:78,status:"progress",duration:"10 min",due:"Aug 5",track:"operations"},
+ {title:"Diagnostic Testing Protocol",academy:"Medical Academy",role:"DVM / Practitioner",progress:0,status:"assigned",duration:"18 min",due:"Jul 31",track:"clinical"},
+ {title:"Nose-to-Tail Exam",academy:"Medical Academy",role:"Pet Nurse",progress:0,status:"assigned",duration:"24 min",due:"Aug 3",track:"clinical"},
+ {title:"Medical Records Request Process",academy:"Operations Academy",role:"Member Advocate",progress:0,status:"assigned",duration:"10 min",due:"Aug 5",track:"operations"},
  {title:"Membership Enrollment Accuracy",academy:"Member Services Academy",role:"Membership Coordinator",progress:0,status:"assigned",duration:"16 min",due:"Aug 10",track:"client"},
  {title:"Accountability Conversations",academy:"Leadership Academy",role:"Leadership",progress:0,status:"assigned",duration:"20 min",due:"Aug 12",track:"leadership"},
- {title:"Hannah Foundations",academy:"Foundations Academy",role:"All roles",progress:100,status:"completed",duration:"45 min",due:"Completed",track:"foundation"},
- {title:"Cycle of Service",academy:"Member Services Academy",role:"Member Services",progress:100,status:"completed",duration:"25 min",due:"Completed",track:"client"},
+ {title:"Hannah Foundations",academy:"Foundations Academy",role:"All roles",progress:0,status:"assigned",duration:"45 min",due:"Assigned",track:"foundation"},
+ {title:"Cycle of Service",academy:"Member Services Academy",role:"Member Services",progress:0,status:"assigned",duration:"25 min",due:"Assigned",track:"client"},
  {title:"Canine Otitis Externa",academy:"Medical Academy",role:"Clinical",progress:0,status:"saved",duration:"30 min",due:"Optional",track:"clinical"}
 ];
 
@@ -338,14 +350,14 @@ function renderDashboard(){
  const p=roleProfiles[state.role];
  const metrics=p.manager?[
   ["Active learners","96","Across three locations"],
-  ["Completion rate","87%","Up 4% this month"],
+  ["Completion rate","0%","No completions yet"],
   ["Pending sign-offs","17","Manager validation required"],
   ["Compliance risk","6","Due within 30 days"]
  ]:[
   ["Assigned learning","4","Two due this week"],
-  ["Completion rate","86%","Up 5% this month"],
-  ["Validated skills","9","Two ready for sign-off"],
-  ["Certificates","3","All currently valid"]
+  ["Completion rate","0%","No completions yet"],
+  ["Validated skills","0","None validated yet"],
+  ["Certificates","0","None earned yet"]
  ];
  $("#dashboardMetrics").innerHTML=metrics.map(m=>`<article class="metric"><span>${m[0]}</span><strong>${m[1]}</strong><small>${m[2]}</small></article>`).join("");
  $("#actionQueue").innerHTML=(p.manager?[
@@ -1691,16 +1703,16 @@ renderDashboard();renderCourses();renderAcademies();renderResources();renderDiag
 (()=>{
 const medicalLevels=[
  {n:1,title:'Medical Foundations',desc:'Safety, terminology, anatomy, calculations, communication, and Hannah standards.',progress:0,status:'Available'},
- {n:2,title:'Patient Assessment',desc:'History, observation, vital signs, physical assessment, and patient presentation.',progress:78,status:'In progress'},
- {n:3,title:'Clinical Diagnostics',desc:'Diagnostic workflows, sample collection, imaging support, and case presentation.',progress:62,status:'In progress'},
- {n:4,title:'Clinical Skills & Treatment Delivery',desc:'Medication safety, asepsis, catheter care, fluids, reassessment, and discharge.',progress:31,status:'In progress'},
- {n:5,title:'Internal Medicine',desc:'Case-based learning that connects body systems, diagnostics, treatment response, and monitoring.',progress:42,status:'In progress'},
- {n:6,title:'Emergency & Critical Care',desc:'Rapid recognition, triage, stabilization support, monitoring, escalation, and emergency teamwork.',progress:36,status:'In progress'},
- {n:7,title:'Surgery & Perioperative Care',desc:'Surgical safety, asepsis, anesthesia support, intraoperative teamwork, recovery, and discharge.',progress:68,status:'In progress'},
- {n:8,title:'Dentistry & Oral Health',desc:'Oral assessment, charting, radiography support, procedure safety, recovery, and Member education.',progress:100,status:'Complete'},
- {n:9,title:'Hospitalized Patient Care',desc:'Treatment plans, timelines, monitoring, nursing notes, escalation, handoffs, and discharge preparation.',progress:100,status:'Complete'},
- {n:10,title:'Member Communication',desc:'Medical education, diagnostic recommendations, finances, difficult conversations, end-of-life care, and discharge instructions.',progress:24,status:'Current'},
- {n:11,title:'Advanced Medicine',desc:'Oncology, neurology, ophthalmology, cardiology, ultrasound, advanced anesthesia, ICU, and ventilation concepts.',progress:8,status:'Available'},
+ {n:2,title:'Patient Assessment',desc:'History, observation, vital signs, physical assessment, and patient presentation.',progress:0,status:'Available'},
+ {n:3,title:'Clinical Diagnostics',desc:'Diagnostic workflows, sample collection, imaging support, and case presentation.',progress:0,status:'Available'},
+ {n:4,title:'Clinical Skills & Treatment Delivery',desc:'Medication safety, asepsis, catheter care, fluids, reassessment, and discharge.',progress:0,status:'Available'},
+ {n:5,title:'Internal Medicine',desc:'Case-based learning that connects body systems, diagnostics, treatment response, and monitoring.',progress:0,status:'Available'},
+ {n:6,title:'Emergency & Critical Care',desc:'Rapid recognition, triage, stabilization support, monitoring, escalation, and emergency teamwork.',progress:0,status:'Available'},
+ {n:7,title:'Surgery & Perioperative Care',desc:'Surgical safety, asepsis, anesthesia support, intraoperative teamwork, recovery, and discharge.',progress:0,status:'Available'},
+ {n:8,title:'Dentistry & Oral Health',desc:'Oral assessment, charting, radiography support, procedure safety, recovery, and Member education.',progress:0,status:'Available'},
+ {n:9,title:'Hospitalized Patient Care',desc:'Treatment plans, timelines, monitoring, nursing notes, escalation, handoffs, and discharge preparation.',progress:0,status:'Available'},
+ {n:10,title:'Member Communication',desc:'Medical education, diagnostic recommendations, finances, difficult conversations, end-of-life care, and discharge instructions.',progress:0,status:'Available'},
+ {n:11,title:'Advanced Medicine',desc:'Oncology, neurology, ophthalmology, cardiology, ultrasound, advanced anesthesia, ICU, and ventilation concepts.',progress:0,status:'Available'},
  {n:12,title:'Hannah Standards of Excellence',desc:'The connected workflows, documentation, approvals, service standards, and quality controls unique to Hannah.',progress:0,status:'Available'}
 ];
 const l5Courses=[
@@ -1813,7 +1825,7 @@ function openLevel5(tab){if(tab)l5State.tab=tab;persist();renderLevel5();switchV
 function renderLevel5(){
  document.querySelectorAll('[data-l5tab]').forEach(b=>b.classList.toggle('active',b.dataset.l5tab===l5State.tab));
  const host=document.querySelector('#level5Content'); if(!host)return;
- if(l5State.tab==='overview') host.innerHTML=`<div class="l5-dashboard-grid"><section class="panel"><span class="eyebrow">Continue learning</span><div class="l5-continue"><div class="patient-avatar">🐕</div><div class="grow"><h2>Bella — Vomiting Labrador</h2><p>Longitudinal Internal Medicine Case • ${l5Stages[l5State.caseStep]}</p><div class="progress"><span style="width:${((l5State.caseStep+1)/l5Stages.length)*100}%"></span></div></div><button class="primary" id="overviewResumeCase">Resume</button></div></section><section class="panel"><span class="eyebrow">Level progress</span><h2>18% complete</h2><div class="progress"><span style="width:18%"></span></div><div class="list-item"><span>Lessons started</span><strong>2 of 12</strong></div><div class="list-item"><span>Cases completed</span><strong>${l5State.completed?'1':'0'} of 12</strong></div><div class="list-item"><span>Competencies ready</span><strong>2</strong></div></section><section class="panel span-2"><div class="section-head"><div><span class="eyebrow">Level 5 learning tools</span><h2>Internal medicine workspace</h2></div></div><div class="l5-tool-grid">${[['Clinical Cases','Follow a patient from presentation through discharge.','cases'],['Virtual Hospital','Move the active patient between connected care areas.','hospital'],['Diagnostics Lab','Review sample CBC, chemistry, trends, and imaging.','diagnostics'],['Competencies','Connect learning evidence to observed performance.','competencies']].map(t=>`<article class="l5-tool"><h3>${t[0]}</h3><p>${t[1]}</p><button class="secondary l5-jump" data-tab="${t[2]}">Open</button></article>`).join('')}</div></section></div>`;
+ if(l5State.tab==='overview') host.innerHTML=`<div class="l5-dashboard-grid"><section class="panel"><span class="eyebrow">Continue learning</span><div class="l5-continue"><div class="patient-avatar">🐕</div><div class="grow"><h2>Bella — Vomiting Labrador</h2><p>Longitudinal Internal Medicine Case • ${l5Stages[l5State.caseStep]}</p><div class="progress"><span style="width:${((l5State.caseStep+1)/l5Stages.length)*100}%"></span></div></div><button class="primary" id="overviewResumeCase">Resume</button></div></section><section class="panel"><span class="eyebrow">Level progress</span><h2>0% complete</h2><div class="progress"><span style="width:0%"></span></div><div class="list-item"><span>Lessons started</span><strong>2 of 12</strong></div><div class="list-item"><span>Cases completed</span><strong>${l5State.completed?'1':'0'} of 12</strong></div><div class="list-item"><span>Competencies ready</span><strong>2</strong></div></section><section class="panel span-2"><div class="section-head"><div><span class="eyebrow">Level 5 learning tools</span><h2>Internal medicine workspace</h2></div></div><div class="l5-tool-grid">${[['Clinical Cases','Follow a patient from presentation through discharge.','cases'],['Virtual Hospital','Move the active patient between connected care areas.','hospital'],['Diagnostics Lab','Review sample CBC, chemistry, trends, and imaging.','diagnostics'],['Competencies','Connect learning evidence to observed performance.','competencies']].map(t=>`<article class="l5-tool"><h3>${t[0]}</h3><p>${t[1]}</p><button class="secondary l5-jump" data-tab="${t[2]}">Open</button></article>`).join('')}</div></section></div>`;
  if(l5State.tab==='curriculum') host.innerHTML=`<div class="l5-course-grid">${l5Courses.map((c,i)=>`<article class="l5-course"><span class="course-num">Lesson ${i+1}</span><h2>${c}</h2><p>${i===0?'Clinical reasoning, disease progression, acute versus chronic illness, and trend recognition.':i===1?'Vomiting, diarrhea, obstruction, pancreatitis, liver disease, and patient monitoring.':'Planned lesson using the same Level 5 case and learning engine.'}</p><span class="badge ${i<2?'good':'neutral'}">${i<2?'Preview available':'Planned'}</span><br><button class="secondary l5-course-open" data-course="${i}">${i===1?'Open Bella case':'Preview lesson'}</button></article>`).join('')}</div>`;
  if(l5State.tab==='cases') host.innerHTML=`<div class="case-library-grid">${l5Cases.map((c,i)=>`<article class="clinical-case"><span class="eyebrow">${c[1]}</span><h2>${c[0]}</h2><p>${c[3]}</p><span class="badge ${i===0?'good':'neutral'}">${c[2]}</span><br><button class="${i===0?'primary':'secondary'} l5-case-open" data-case="${i}">${i===0?'Open case':'View plan'}</button></article>`).join('')}</div>`;
  if(l5State.tab==='hospital') host.innerHTML=`<section class="panel"><div class="section-head"><div><span class="eyebrow">Connected patient journey</span><h2>Virtual Hannah Hospital</h2><p>Bella's case, notes, and progress follow her between rooms.</p></div></div><div class="hospital-room-grid">${[['Reception','🛎️','Confirm complaint and urgency'],['Exam Room','🩺','History and assessment'],['Laboratory','🔬','CBC, chemistry, and trends'],['Radiology','🩻','Imaging review'],['Treatment','💉','DVM-directed care'],['ICU','❤️','Monitoring and reassessment'],['Pharmacy','💊','Medication education'],['Discharge','📋','Teach-back and follow-up']].map((r,i)=>`<article class="hospital-room" data-room="${r[0]}"><div class="room-icon">${r[1]}</div><h3>${r[0]}</h3><p>${r[2]}</p><button class="secondary">Open activity</button></article>`).join('')}</div></section>`;
@@ -1886,7 +1898,7 @@ function openLevel6(tab){if(tab)l6State.tab=tab;persistL6();renderLevel6();switc
 function renderLevel6(){
  document.querySelectorAll('[data-l6tab]').forEach(b=>b.classList.toggle('active',b.dataset.l6tab===l6State.tab));
  const host=document.querySelector('#level6Content');if(!host)return;
- if(l6State.tab==='overview') host.innerHTML=`<div class="l5-dashboard-grid"><section class="panel"><span class="eyebrow">Continue learning</span><div class="l5-continue"><div class="patient-avatar emergency-avatar">⚕</div><div class="grow"><h2>The Emergency Shift</h2><p>Multi-patient capstone • ${l6Stages[l6State.caseStep]}</p><div class="progress"><span style="width:${((l6State.caseStep+1)/l6Stages.length)*100}%"></span></div></div><button class="primary" id="overviewResumeEmergency">Resume</button></div></section><section class="panel"><span class="eyebrow">Level progress</span><h2>12% complete</h2><div class="progress"><span style="width:12%"></span></div><div class="list-item"><span>Lessons started</span><strong>2 of 12</strong></div><div class="list-item"><span>Simulations completed</span><strong>${l6State.completed?'1':'0'} of 6</strong></div><div class="list-item"><span>Competencies ready</span><strong>2</strong></div></section><section class="panel span-2"><div class="section-head"><div><span class="eyebrow">Level 6 learning tools</span><h2>Emergency command center</h2></div></div><div class="l5-tool-grid">${[['Triage Board','Prioritize arrivals using observable urgency and immediate threats.','triage'],['Crash Cart','Practice readiness checks, roles, and equipment location.','crashcart'],['ICU Monitor','Recognize worsening trends and escalate changes.','icu'],['Emergency Cases','Practice focused stabilization and handoff workflows.','cases']].map(t=>`<article class="l5-tool emergency-tool"><h3>${t[0]}</h3><p>${t[1]}</p><button class="secondary l6-jump" data-tab="${t[2]}">Open</button></article>`).join('')}</div></section></div>`;
+ if(l6State.tab==='overview') host.innerHTML=`<div class="l5-dashboard-grid"><section class="panel"><span class="eyebrow">Continue learning</span><div class="l5-continue"><div class="patient-avatar emergency-avatar">⚕</div><div class="grow"><h2>The Emergency Shift</h2><p>Multi-patient capstone • ${l6Stages[l6State.caseStep]}</p><div class="progress"><span style="width:${((l6State.caseStep+1)/l6Stages.length)*100}%"></span></div></div><button class="primary" id="overviewResumeEmergency">Resume</button></div></section><section class="panel"><span class="eyebrow">Level progress</span><h2>0% complete</h2><div class="progress"><span style="width:0%"></span></div><div class="list-item"><span>Lessons started</span><strong>2 of 12</strong></div><div class="list-item"><span>Simulations completed</span><strong>${l6State.completed?'1':'0'} of 6</strong></div><div class="list-item"><span>Competencies ready</span><strong>2</strong></div></section><section class="panel span-2"><div class="section-head"><div><span class="eyebrow">Level 6 learning tools</span><h2>Emergency command center</h2></div></div><div class="l5-tool-grid">${[['Triage Board','Prioritize arrivals using observable urgency and immediate threats.','triage'],['Crash Cart','Practice readiness checks, roles, and equipment location.','crashcart'],['ICU Monitor','Recognize worsening trends and escalate changes.','icu'],['Emergency Cases','Practice focused stabilization and handoff workflows.','cases']].map(t=>`<article class="l5-tool emergency-tool"><h3>${t[0]}</h3><p>${t[1]}</p><button class="secondary l6-jump" data-tab="${t[2]}">Open</button></article>`).join('')}</div></section></div>`;
  if(l6State.tab==='curriculum') host.innerHTML=`<div class="l5-course-grid">${l6Courses.map((c,i)=>`<article class="l5-course"><span class="course-num">Lesson ${i+1}</span><h2>${c}</h2><p>${i===0?'Emergency mindset, role clarity, closed-loop communication, and maintaining situational awareness.':i===1?'Rapid triage, ABC primary survey, perfusion, mentation, pain, and escalation.':i===11?'Integrated multi-patient emergency shift with prioritization, reassessment, and handoff.':'Planned interactive emergency lesson using Hannah-approved protocols and role boundaries.'}</p><span class="badge ${i<2||i===11?'good':'neutral'}">${i<2||i===11?'Preview available':'Planned'}</span><br><button class="secondary l6-course-open" data-course="${i}">${i===11?'Open capstone':'Preview lesson'}</button></article>`).join('')}</div>`;
  if(l6State.tab==='triage') host.innerHTML=renderTriageBoard();
  if(l6State.tab==='crashcart') host.innerHTML=renderCrashCart();
